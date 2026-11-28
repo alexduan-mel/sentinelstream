@@ -81,6 +81,7 @@ Other decisions are recorded in [`docs/decisions/`](docs/decisions).
 | **M4** Journal | Done, Nov 2026 | Decision ledger, and returns against QQQ split into alpha and beta |
 | Docs and polish | 30 Nov – 6 Dec 2026 | README brought up to date; UI and interaction polish |
 | **M5** Events, news and digest | Planned, 7 Dec 2026 – 10 Jan 2027 | One `events` table for filings and news with `known_at`, raw payloads kept in S3, a daily Slack digest, news with cross-source dedupe and versioned rules-based sentiment, and base rates for large companies and for news |
+| **M6** Ask about this page | Planned, 11 – 17 Jan 2027 | A side panel that answers questions about the page on screen from the same data the page shows, behind sign-in, with a daily quota and a spend cap |
 | AWS stage 2 | Optional | RDS, ECS Fargate, S3 and CloudFront |
 
 **Out of scope:** trade execution and broker connections; buy or sell recommendations; options, intraday data and order books; charting, screeners and a general fundamentals UI; and multi-user SaaS. Broker apps and TradingView already cover those well.

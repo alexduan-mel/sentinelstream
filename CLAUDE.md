@@ -6,18 +6,20 @@ Read `docs/PRD.md` for the full product spec and milestones. This file is the wo
 
 ## Current milestone: M5, events, news and digest (7 Dec 2026 – 10 Jan 2027)
 
-M5 moves SS from SEC filings alone to events from several sources on one time model, and makes base rates fit the stocks on the watchlist. It builds on what M2 already loads: market-wide bars (ADR 0012), market-wide 8-K items (ADR 0017) and base rates by market and industry (ADR 0018). It starts after the docs and polish week (30 Nov – 6 Dec 2026: README and UI polish only). The full plan, by week, is in `docs/PRD.md`. Before week 1 code, write ADRs for the `events` table, the S3 raw layer, the daily digest and the large-cap scope. It is done when every box is ticked:
+M5 moves SS from SEC filings alone to events from several sources on one time model, and makes base rates fit the stocks on the watchlist. It builds on what M2 already loads: market-wide bars (ADR 0012), market-wide 8-K items (ADR 0017) and base rates by market and industry (ADR 0018). It starts after the docs and polish week (30 Nov – 6 Dec 2026: README and UI polish only). The full plan, by week, is in `docs/PRD.md`. Before week 1 code, write ADRs for the `events` table, the S3 raw layer and the daily digest; the large-cap scope gets its ADR in week 4. Open questions are listed in the PRD's M5 section; settle the ADR 0019 one with the owner before week 2. It is done when every box is ticked:
 
-- [ ] One `events` table for every source (`source`, `event_type`, `ticker`, `link_confidence`, `published_at`, `first_seen_at`, `known_at`, `payload_ref`); SEC alerts read from it, and alerts and base rates are the same before and after the move
+- [ ] An `events` table as a common index that points at the source tables (`source`, `event_type`, `ticker`, `link_confidence`, `published_at`, `first_seen_at`, `known_at`, `payload_ref`); `filings` stays as it is, the Alerts list reads from `events`, and alerts and base rates are the same before and after
 - [ ] Raw payloads stored in S3 unchanged, partitioned by source and date, never overwritten; news batched hourly; XBRL stored only when its content changes
-- [ ] Daily digest to Slack each morning after the US close, sent even on quiet days, with poll and event counts
-- [ ] A large-cap base-rate scope beside `market` and `sic2`, so an alert on a large company shows a large-cap base rate (open question: cut by market value or by traded value)
-- [ ] News from Finnhub and GlobeNewswire into `events`: SimHash dedupe across sources, `known_at`, ticker linking as its own step with a confidence; one story from several sources alerts once
+- [ ] Daily digest to Slack at a fixed New York time, sent even on quiet days, with poll and event counts
+- [ ] News from Finnhub, and from GlobeNewswire for watchlist companies that use it, into `events`: SimHash dedupe across sources, `known_at`, ticker linking as its own step with a confidence; one story from several sources appears once
+- [ ] Slack gets only a company's own press releases with a high-confidence ticker link; other news shows in the app and the digest
 - [ ] Rules-based sentiment v1 (carried over from the prototype) as a versioned derived layer that can be recomputed from the raw payloads
+- [ ] A large-cap base-rate scope beside `market` and `sic2`, so an alert on a large company shows a large-cap base rate
+- [ ] A one-time backfill of a year of Finnhub company news for large-cap companies and the watchlist's industries, timed by Finnhub's publish time and marked as backfilled; a news event is a company-day with strongly positive or negative sentiment
 - [ ] News base rates in the market, industry and large-cap scopes, shown with their sample size
 - [ ] A check that market-wide bars are stored every trading day, so history grows past the price plan's two-year window
 
-Not in M5: cross-sectional scoring or portfolio backtests, paid consensus estimates, point-in-time index membership, and FinBERT (it stays in the prototype). AWS stage 2 stays optional and unscheduled.
+Not in M5: cross-sectional scoring or portfolio backtests, paid consensus estimates, point-in-time index membership, and FinBERT (it stays in the prototype). Next after M5 is **M6, Ask about this page** (11 – 17 Jan 2027, see `docs/PRD.md`). AWS stage 2 stays optional and unscheduled.
 
 ### M4, journal: done
 

@@ -132,10 +132,10 @@ Region: us-east-1. Stage 1 avoids a NAT gateway and load balancer to keep cost l
 | SEC EDGAR filings | 8-K, 10-K, 10-Q, 20-F, 6-K, Form 4 | Free | Declared User-Agent and client-side rate limiting |
 | SEC XBRL APIs (data.sec.gov) | Financial numbers for Explain | Free | Companies use different tags for the same item, so a mapping layer is needed |
 | Massive | Daily price bars, market-wide daily bars, stock splits | Free plan | 5 requests a minute; two years of history |
-| Finnhub | Company news (M5) | Free tier | Short history, rate limits |
-| GlobeNewswire | Press releases (M5) | Free | Tickers are linked by SentinelStream, with a confidence |
+| Finnhub | Company news (M5) | Free tier | One year of company news; 60 requests a minute; an API key in Parameter Store |
+| GlobeNewswire | Press releases (M5) | Free | Recent items only, no archive; carries only companies that use this wire; tickers are linked by SentinelStream, with a confidence |
 | Slack incoming webhook | Alert push | Free | None |
-| OpenAI | Explain summaries (later) | Pay per use | Look-ahead bias in backtests; cite-or-reject |
+| Claude API | 10-K change summaries (M3); page assistant (M6) | Pay per use | Own Console workspace with a spend cap; numbers only from data; cite-or-reject |
 
 **Known data limits:** historical index membership isn't free, so any research universe is approximate and documented as such (survivorship bias). Price adjustments for splits and dividends come from the bar provider and must be checked. The free price plan serves two years of history and drops the oldest day each day, so market-wide bars are stored daily and history grows from there.
 
@@ -148,7 +148,7 @@ Region: us-east-1. Stage 1 avoids a NAT gateway and load balancer to keep cost l
 | Deployment | Every merge to `main` deploys automatically; rollback = redeploy the previous image tag |
 | Pipeline reliability | At least 99% of scheduled runs succeed each week |
 | Research correctness | Lookahead blocked by tests; reproduces the direction of a published insider-buying effect |
-| Daily digest | Arrives every morning, including days with no material events |
+| Daily digest | Arrives at its scheduled time every scheduled day, including days with no material events |
 | AWS cost, stage 1 | US$30 a month or less |
 
 ## Milestones
@@ -162,9 +162,11 @@ Region: us-east-1. Stage 1 avoids a NAT gateway and load balancer to keep cost l
 | M4 Journal | Done, Nov 2026 | Decision ledger; returns vs QQQ with an alpha and beta split |
 | Docs and polish | 30 Nov – 6 Dec 2026 | README brought up to date; UI and interaction polish |
 | M5 Events, news and digest | 7 Dec 2026 – 10 Jan 2027 | See below |
+| M6 Ask about this page | 11 – 17 Jan 2027 | See below |
+| Later | Not scheduled | Earnings events and post-earnings drift; lockup expiries for recent IPOs; scoring of alerts and decisions; read-only lookups for the assistant |
 | AWS stage 2 (optional) | Not scheduled | RDS, ECS Fargate, S3 + CloudFront |
 
-If time runs short, cut from the bottom (stage 2 first, then M5's week 4).
+If time runs short, cut from the bottom (stage 2 first, then M6, then M5's week 4).
 
 ### M5: events, news and a daily digest
 
@@ -172,19 +174,46 @@ M5 moves SentinelStream from SEC filings alone to events from several sources on
 
 | Week | Work | Done when |
 | --- | --- | --- |
-| 1 (7–13 Dec) | One `events` table for every source: `source`, `event_type`, `ticker`, `link_confidence`, `published_at`, `first_seen_at`, `known_at`, `payload_ref`. SEC alerts move onto it. Raw payloads go to S3 unchanged, partitioned by source and date (news batched hourly; XBRL stored only when its content changes). A daily digest to Slack each morning after the US close, sent even on quiet days. A large-cap base-rate scope beside the market and industry scopes | Alerts and base rates are the same before and after the move; the digest arrives every morning with poll and event counts; an alert on a large company shows a large-cap base rate |
-| 2–3 (14–27 Dec) | News from Finnhub and GlobeNewswire into `events`: SimHash dedupe across sources, `known_at`, ticker linking as its own step with a confidence, rules-based sentiment v1 as a versioned derived layer. Watchlist tickers first | One story from several sources alerts once; sentiment can be recomputed from the raw payloads when the rules change |
-| 4 (28 Dec – 3 Jan) | News base rates in the existing scopes (market, industry, large-cap). A check that market-wide bars are stored every trading day | News alerts show a base rate with its sample size; the bar history has no missing trading days |
+| 1 (7–13 Dec) | ADRs for `events`, the S3 raw layer and the digest. `events` is a common index that points at the source tables: `filings` stays as it is and the Alerts list reads from `events`. Columns: `source`, `event_type`, `ticker`, `link_confidence`, `published_at`, `first_seen_at`, `known_at`, `payload_ref`. Raw payloads go to S3 unchanged, partitioned by source and date (news batched hourly; XBRL stored only when its content changes). A daily digest to Slack at a fixed New York time, sent even on quiet days | The Alerts list and base rates are the same before and after `events`; the digest arrives on schedule with poll and event counts |
+| 2–3 (14–27 Dec) | News from Finnhub, and from GlobeNewswire for the watchlist companies that use it, into `events`: SimHash dedupe across sources, `known_at`, ticker linking as its own step with a confidence, rules-based sentiment v1 as a versioned derived layer. Slack gets only a company's own press releases with a high-confidence ticker link; other news shows in the app and the digest | One story from several sources appears once; Slack is not flooded; sentiment can be recomputed from the raw payloads when the rules change |
+| 4 (28 Dec – 3 Jan) | A large-cap base-rate scope beside `market` and `sic2`. A one-time backfill of a year of Finnhub company news for large-cap companies and the watchlist's industries; backfilled items are timed by Finnhub's publish time only and marked as backfilled. A news event is a company-day with strongly positive or negative sentiment, not each article. News base rates in the market, industry and large-cap scopes. A check that market-wide bars are stored every trading day | An alert on a large company shows a large-cap base rate; news alerts show a base rate with its sample size; the bar history has no missing trading days |
 | 5 (4–10 Jan) | Holiday slack and loose ends | — |
+
+New dependencies: `boto3` for S3; feeds parsed with `defusedxml`, already a dependency. A free Finnhub key goes in Parameter Store and `.env.example`.
 
 Not in M5: cross-sectional scoring or portfolio backtests, paid consensus estimates, a longer price backfill than the free plan allows, point-in-time index membership, and model-based sentiment (FinBERT stays in the prototype).
 
-Open question: whether "large-cap" is cut by market value (shares outstanding from XBRL) or by traded value (from market bars alone).
+**To settle before or during M5:**
+
+- Before week 2: build the alert-only worker (ADR 0019), or run news polling and the backfill in short pieces on the shared worker, as the market bars do, so the 5-minute SEC poll is never delayed.
+- The digest's New York send time and whether it goes out on weekends. Massive serves a day's prices only after New York midnight, so a digest sent the same evening carries the previous session's prices.
+- Which wire each watchlist company uses; Business Wire and PR Newswire have no free feed.
+- Whether `market_8k_filings` and the other market-wide research tables join `events` or stay separate.
+- Whether "large-cap" is cut by market value (shares outstanding from XBRL) or by traded value (from market bars alone).
+
+### M6: Ask about this page
+
+M6 adds an assistant that answers questions about the page on screen, in plain words, from the same data the page shows. It is a learning aid, not an adviser.
+
+| Part | Plan |
+| --- | --- |
+| Context | The browser sends only the page type, the item's identifier and the question. The server builds the context with the same functions behind each page (an alert and its base rates, a ticker's financials and 10-K changes, the Journal), adds the glossary entries for terms on that page, and pins an `as_of` time so follow-up answers use the same snapshot |
+| Conversation | Multi-turn: the server keeps the history and resends it, with prompt caching on the unchanged start. Answers stream in. Conversations are stored in Postgres |
+| Rules | Numbers only from the page data, checked after each answer against the context; claims about a company cite the data or the filing section; general explanations of terms are labelled as such; no buy or sell advice (ground rule 7); filing and news text is treated as data, never as instructions |
+| Access and cost | Behind sign-in only. The API key stays on the server, in its own Console workspace with a monthly spend cap. A daily request and token quota in the app and `max_tokens` on every call; past the quota, the panel says so and 10-K summaries keep working |
+| Interface | An "Ask" button in the top bar opens a side panel that names the page and item it is about |
+
+**Done when:** the panel answers follow-up questions on an alert, a ticker page and the Journal; a set of 20 to 30 test questions passes (numbers traceable to the context, refusal of buy or sell questions, "the page doesn't say" when the data can't answer); the daily quota and the spend cap are both in place.
+
+**Later:** read-only lookups (another filing, another ticker's financials, a base rate) that let it answer across pages.
+
+To settle in its ADR: the model, whether Journal data may be sent, how long conversations are kept, and the monthly budget. How ground rule 6 applies to chat answers is written down there too.
 
 ## Risks
 
 - **AWS cost surprises:** Budgets alarm from day 1; no NAT gateway or load balancer in stage 1.
 - **EDGAR throttling:** declared User-Agent, backoff and caching.
 - **Small samples for rare events:** base rates always show sample size and a confidence range, and pool across similar stocks when the sample is small.
-- **LLM errors:** numbers come only from XBRL; text claims without a citation are rejected.
+- **LLM errors:** numbers come only from XBRL or the page data; text claims without a citation are rejected; the assistant's answers are checked against a fixed set of test questions.
+- **API spend:** the Claude key sits in its own Console workspace with a spend cap, and the app enforces a daily quota.
 - **Scope creep:** options stay out of the core milestones.
