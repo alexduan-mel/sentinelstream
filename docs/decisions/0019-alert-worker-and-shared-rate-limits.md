@@ -1,6 +1,6 @@
 # 0019: An alert-only worker, and rate limits shared through Postgres
 
-Status: proposed, 27 Nov 2026.
+Status: accepted, 29 Nov 2026 (proposed 27 Nov 2026). Built at the start of M5 week 2; Finnhub gets its own shared limit (60 requests a minute) beside SEC's and Massive's.
 
 ## Context
 

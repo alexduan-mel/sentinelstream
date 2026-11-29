@@ -4,17 +4,26 @@ SentinelStream (SS) is a personal research assistant for a long-horizon US stock
 
 Read `docs/PRD.md` for the full product spec and milestones. This file is the working agreement for anyone (human or agent) writing code here.
 
-## Current milestone: M4, journal (25 – 31 Jan 2027, started early on 28 Nov 2026)
+## Current milestone: M5, events, news and digest (7 Dec 2026 – 10 Jan 2027)
 
-M4 keeps an honest record of the owner's own decisions and measures each one against QQQ. A decision is a Journal entry: what was done (Opened, Added, Trimmed, Closed, or Pass for "looked, chose not to act"), when, and the thesis behind it, often logged from an alert. A real trade can also give its day, price per share (checked against that day's low–high range) and share count. Two views come out: the **record of calls**, where every entry counts once whatever its size, and a **my money** view from the share counts, complete only when every trade is logged. It is done when every box is ticked:
+M5 moves SS from SEC filings alone to events from several sources on one time model, and makes base rates fit the stocks on the watchlist. It builds on what M2 already loads: market-wide bars (ADR 0012), market-wide 8-K items (ADR 0017) and base rates by market and industry (ADR 0018). It starts after the docs and polish week (30 Nov – 6 Dec 2026: README and UI polish only). The full plan, by week, is in `docs/PRD.md`. Before week 1 code, write ADRs for the `events` table, the S3 raw layer and the daily digest; the large-cap scope gets its ADR in week 4. Open questions are listed in the PRD's M5 section. The news ADR (week 2) settles the news poll interval (about 5 minutes for the 15-minute press-release target). ADR 0019 (alert-only worker) is approved: build it at the start of week 2, before news polling. It is done when every box is ticked:
 
-- [x] Decision ledger: log an entry for a watchlist ticker with its action and thesis, optionally the alert it came from, and for a real trade its day, price and shares; the logging time is the server's, never typed in; entries are never edited, only corrected or withdrawn by a later row that keeps the original visible (ADR 0025)
-- [x] Journal page listing every entry with its thesis, source alert and corrections, and "Log a decision" on Alert detail
-- [x] Each entry scored from its trade price, or without one from the first daily close after it was logged, never a price already known then (tests prove it): the stock's return, QQQ's over the same days and SPY's for reference. Opened and Added run until the position's Closed entry; every other entry until the latest close. Scores are worked out from stored bars on each request, so they are always current without a scheduled task (ADR 0026)
-- [x] Alpha and beta for each entry, from a regression of its daily returns on QQQ's since entry ("too early" under 20 trading days), and for all entries together (ADR 0027)
-- [x] Journal page shows each entry's return against QQQ, its alpha and beta, the record of calls and the my-money view, in plain words and with no buy or sell language (ground rule 7) (ADR 0028)
+- [ ] An `events` table as a common index that points at the source tables (`source`, `event_type`, `ticker`, `link_confidence`, `published_at`, `first_seen_at`, `known_at`, `payload_ref`), for watchlist events only (market-wide research data stays in separate tables); `filings` stays as it is, the Alerts list reads from `events`, and alerts and base rates are the same before and after
+- [ ] Raw payloads stored in S3 unchanged, partitioned by source and date, never overwritten; news batched hourly; XBRL stored only when its content changes
+- [ ] Daily digest to Slack at 17:30 New York time every day, weekends included, sent even on quiet days; events only, no prices, with poll and event counts; it also lists the watchlist's 8-K items 7.01 and 8.01, which are not pushed
+- [ ] ADR 0019: rate limits shared through Postgres first (SEC, Massive, and Finnhub at 60 a minute), then the alert-only worker, so two workers never exceed SEC's 10 requests a second and news work never delays the SEC poll
+- [ ] News from Finnhub, and from GlobeNewswire for watchlist companies that use it, into `events`: SimHash dedupe across sources, `known_at`, ticker linking as its own step with a confidence; one story from several sources appears once
+- [ ] Slack gets only a company's own press releases with a high-confidence ticker link, in a median under 15 minutes of publication (measured where the feed gives a precise publish time); other news shows in the app and the digest, and the Alerts list shows SEC filings and press releases by default, with other news behind a filter
+- [ ] Rules-based sentiment v1 (carried over from the prototype) as a versioned derived layer that can be recomputed from the raw payloads
+- [ ] A large-cap base-rate scope beside `market` and `sic2`, cut by traded value from market bars measured before each event, so an alert on a large company shows a large-cap base rate
+- [ ] A one-time backfill of a year of Finnhub company news for the watchlist into `events`, timed by Finnhub's publish time and marked as backfilled, and never sent to Slack or the digest; onboarding does the same for each ticker added later and records its press-release source
+- [ ] A check that market-wide bars are stored every trading day, so history grows past the price plan's two-year window
 
-Next after M4 is the optional **AWS stage 2** (see `docs/PRD.md`).
+Not in M5: news base rates (they need a year of news for many companies, too heavy for now), cross-sectional scoring or portfolio backtests, paid consensus estimates, point-in-time index membership, and FinBERT (it stays in the prototype). Next after M5 is **M6, Ask about this page** (11 – 17 Jan 2027, see `docs/PRD.md`). AWS stage 2 stays optional and unscheduled.
+
+### M4, journal: done
+
+All five boxes were ticked on 28 Nov 2026: the decision ledger (ADR 0025), the Journal page and "Log a decision" on Alert detail, scores against QQQ and SPY (ADR 0026), alpha and beta (ADR 0027), and the Journal page's record of calls and my-money view (ADR 0028).
 
 ### M3, explain: done
 
@@ -22,7 +31,7 @@ All seven boxes were ticked on 28 Nov 2026: key financials from XBRL (ADR 0020),
 
 ### M2, evidence harness: done
 
-All eight boxes were ticked on 28 Nov 2026: the as-of layer (ADR 0011), market-wide bars (ADR 0012), splits (ADR 0013), insider purchases (ADR 0014), the base-rate calculator (ADR 0015), 8-K history (ADR 0017), base rates on high alerts (ADR 0018) and the insider-buying write-up (`docs/research/insider-buying.md`). ADR 0019 (alert-only worker, shared rate limits) is proposed; build it only once the owner says go.
+All eight boxes were ticked on 28 Nov 2026: the as-of layer (ADR 0011), market-wide bars (ADR 0012), splits (ADR 0013), insider purchases (ADR 0014), the base-rate calculator (ADR 0015), 8-K history (ADR 0017), base rates on high alerts (ADR 0018) and the insider-buying write-up (`docs/research/insider-buying.md`). ADR 0019 (alert-only worker, shared rate limits) was approved by the owner on 29 Nov 2026; it is built at the start of M5 week 2.
 
 ### M1, alerts live: one box left
 
@@ -41,7 +50,7 @@ GitHub Actions ──push──► ECR ──pull──► EC2 (Docker Compose: 
                                      S3 (filing archive, DB backups) ◄─┘
 ```
 
-Stage 2 (RDS, ECS Fargate, S3 + CloudFront) is optional and comes after M4. Don't add a NAT gateway or load balancer in stage 1: they dominate cost at this size.
+Stage 2 (RDS, ECS Fargate, S3 + CloudFront) is optional and not scheduled. Don't add a NAT gateway or load balancer in stage 1: they dominate cost at this size.
 
 ## Target repo layout
 
@@ -69,7 +78,7 @@ The private prototype (`sentinelstream-prototype`) has working code. **Copy and 
 
 | Carry over | Leave in the prototype |
 | --- | --- |
-| Ingestion: SEC EDGAR client, Massive bars, Finnhub (later) | AI market brief / Market Pulse |
+| Ingestion: SEC EDGAR client, Massive bars, Finnhub (M5) | AI market brief / Market Pulse |
 | Raw → normalised boundary, lineage, idempotent upserts | Topics, Research browser, financial dictionary |
 | Scheduler, `task_runs`, advisory locks, dispatch, run reconciliation | Holdings and the RLS unlock flow |
 | Rate limiting, retries with backoff, `Retry-After` handling | Two-pass event LLM pipeline |
@@ -96,7 +105,7 @@ The private prototype (`sentinelstream-prototype`) has working code. **Copy and 
 - **AWS:** new account, Free plan, region us-east-1.
 - **Alerts:** Slack incoming webhook. Keep the notifier behind an interface so email or Telegram can be added later.
 - **Materiality rules v0:** 8-K items 1.01, 2.02, 4.02 and 5.02, plus Form 4 open-market purchases (code P), are high and pushed. Everything else is low and shown in the UI only.
-- **Ticker onboarding job:** validate symbol → map to SEC CIK → detect filer type → backfill 2 years of filing metadata and price bars from listing date → pull XBRL company facts → add to the poller's watch set. Status shown as pending, backfilling, ready.
+- **Ticker onboarding job:** validate symbol → map to SEC CIK → detect filer type → backfill 2 years of filing metadata and price bars from listing date → pull XBRL company facts → from M5, backfill a year of Finnhub news and record the press-release source → add to the poller's watch set. Status shown as pending, backfilling, ready.
 
 ## Stack and conventions
 
