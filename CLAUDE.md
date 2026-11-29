@@ -13,10 +13,10 @@ M5 moves SS from SEC filings alone to events from several sources on one time mo
 - [ ] Daily digest to Slack at 17:30 New York time every day, weekends included, sent even on quiet days; events only, no prices, with poll and event counts; it also lists the watchlist's 8-K items 7.01 and 8.01, which are not pushed
 - [ ] ADR 0019: rate limits shared through Postgres first (SEC, Massive, and Finnhub at 60 a minute), then the alert-only worker, so two workers never exceed SEC's 10 requests a second and news work never delays the SEC poll
 - [ ] News from Finnhub, and from GlobeNewswire for watchlist companies that use it, into `events`: SimHash dedupe across sources, `known_at`, ticker linking as its own step with a confidence; one story from several sources appears once
-- [ ] Slack gets only a company's own press releases with a high-confidence ticker link; other news shows in the app and the digest
+- [ ] Slack gets only a company's own press releases with a high-confidence ticker link, in a median under 15 minutes of publication; other news shows in the app and the digest
 - [ ] Rules-based sentiment v1 (carried over from the prototype) as a versioned derived layer that can be recomputed from the raw payloads
 - [ ] A large-cap base-rate scope beside `market` and `sic2`, cut by traded value from market bars measured before each event, so an alert on a large company shows a large-cap base rate
-- [ ] A one-time backfill of a year of Finnhub company news for the watchlist into `events`, timed by Finnhub's publish time and marked as backfilled
+- [ ] A one-time backfill of a year of Finnhub company news for the watchlist into `events`, timed by Finnhub's publish time and marked as backfilled; onboarding does the same for each ticker added later and records its press-release source
 - [ ] A check that market-wide bars are stored every trading day, so history grows past the price plan's two-year window
 
 Not in M5: news base rates (they need a year of news for many companies, too heavy for now), cross-sectional scoring or portfolio backtests, paid consensus estimates, point-in-time index membership, and FinBERT (it stays in the prototype). Next after M5 is **M6, Ask about this page** (11 – 17 Jan 2027, see `docs/PRD.md`). AWS stage 2 stays optional and unscheduled.
@@ -105,7 +105,7 @@ The private prototype (`sentinelstream-prototype`) has working code. **Copy and 
 - **AWS:** new account, Free plan, region us-east-1.
 - **Alerts:** Slack incoming webhook. Keep the notifier behind an interface so email or Telegram can be added later.
 - **Materiality rules v0:** 8-K items 1.01, 2.02, 4.02 and 5.02, plus Form 4 open-market purchases (code P), are high and pushed. Everything else is low and shown in the UI only.
-- **Ticker onboarding job:** validate symbol → map to SEC CIK → detect filer type → backfill 2 years of filing metadata and price bars from listing date → pull XBRL company facts → add to the poller's watch set. Status shown as pending, backfilling, ready.
+- **Ticker onboarding job:** validate symbol → map to SEC CIK → detect filer type → backfill 2 years of filing metadata and price bars from listing date → pull XBRL company facts → from M5, backfill a year of Finnhub news and record the press-release source → add to the poller's watch set. Status shown as pending, backfilling, ready.
 
 ## Stack and conventions
 
