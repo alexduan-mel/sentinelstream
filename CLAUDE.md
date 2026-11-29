@@ -10,12 +10,12 @@ M5 moves SS from SEC filings alone to events from several sources on one time mo
 
 - [ ] An `events` table as a common index that points at the source tables (`source`, `event_type`, `ticker`, `link_confidence`, `published_at`, `first_seen_at`, `known_at`, `payload_ref`), for watchlist events only (market-wide research data stays in separate tables); `filings` stays as it is, the Alerts list reads from `events`, and alerts and base rates are the same before and after
 - [ ] Raw payloads stored in S3 unchanged, partitioned by source and date, never overwritten; news batched hourly; XBRL stored only when its content changes
-- [ ] Daily digest to Slack at a fixed New York time, sent even on quiet days, with poll and event counts; it also lists the watchlist's 8-K items 7.01 and 8.01, which are not pushed
+- [ ] Daily digest to Slack at 17:30 New York time every day, weekends included, sent even on quiet days; events only, no prices, with poll and event counts; it also lists the watchlist's 8-K items 7.01 and 8.01, which are not pushed
 - [ ] ADR 0019: rate limits shared through Postgres first (SEC, Massive, and Finnhub at 60 a minute), then the alert-only worker, so two workers never exceed SEC's 10 requests a second and news work never delays the SEC poll
 - [ ] News from Finnhub, and from GlobeNewswire for watchlist companies that use it, into `events`: SimHash dedupe across sources, `known_at`, ticker linking as its own step with a confidence; one story from several sources appears once
 - [ ] Slack gets only a company's own press releases with a high-confidence ticker link; other news shows in the app and the digest
 - [ ] Rules-based sentiment v1 (carried over from the prototype) as a versioned derived layer that can be recomputed from the raw payloads
-- [ ] A large-cap base-rate scope beside `market` and `sic2`, so an alert on a large company shows a large-cap base rate
+- [ ] A large-cap base-rate scope beside `market` and `sic2`, cut by traded value from market bars measured before each event, so an alert on a large company shows a large-cap base rate
 - [ ] A one-time backfill of a year of Finnhub company news for large-cap companies and the watchlist's industries, timed by Finnhub's publish time and marked as backfilled, into a research table rather than `events`; a news event is a company-day with strongly positive or negative sentiment
 - [ ] News base rates in the market, industry and large-cap scopes, shown with their sample size
 - [ ] A check that market-wide bars are stored every trading day, so history grows past the price plan's two-year window
