@@ -10,7 +10,7 @@ M5 moves SS from SEC filings alone to events from several sources on one time mo
 
 - [ ] An `events` table as a common index that points at the source tables (`source`, `event_type`, `ticker`, `link_confidence`, `published_at`, `first_seen_at`, `known_at`, `payload_ref`); `filings` stays as it is, the Alerts list reads from `events`, and alerts and base rates are the same before and after
 - [ ] Raw payloads stored in S3 unchanged, partitioned by source and date, never overwritten; news batched hourly; XBRL stored only when its content changes
-- [ ] Daily digest to Slack at a fixed New York time, sent even on quiet days, with poll and event counts
+- [ ] Daily digest to Slack at a fixed New York time, sent even on quiet days, with poll and event counts; it also lists the watchlist's 8-K items 7.01 and 8.01, which are not pushed
 - [ ] The alert-only worker from ADR 0019, so news work never delays the SEC poll
 - [ ] News from Finnhub, and from GlobeNewswire for watchlist companies that use it, into `events`: SimHash dedupe across sources, `known_at`, ticker linking as its own step with a confidence; one story from several sources appears once
 - [ ] Slack gets only a company's own press releases with a high-confidence ticker link; other news shows in the app and the digest
