@@ -6,11 +6,12 @@ Read `docs/PRD.md` for the full product spec and milestones. This file is the wo
 
 ## Current milestone: M5, events, news and digest (7 Dec 2026 – 10 Jan 2027)
 
-M5 moves SS from SEC filings alone to events from several sources on one time model, and makes base rates fit the stocks on the watchlist. It builds on what M2 already loads: market-wide bars (ADR 0012), market-wide 8-K items (ADR 0017) and base rates by market and industry (ADR 0018). It starts after the docs and polish week (30 Nov – 6 Dec 2026: README and UI polish only). The full plan, by week, is in `docs/PRD.md`. Before week 1 code, write ADRs for the `events` table, the S3 raw layer and the daily digest; the large-cap scope gets its ADR in week 4. Open questions are listed in the PRD's M5 section; settle the ADR 0019 one with the owner before week 2. It is done when every box is ticked:
+M5 moves SS from SEC filings alone to events from several sources on one time model, and makes base rates fit the stocks on the watchlist. It builds on what M2 already loads: market-wide bars (ADR 0012), market-wide 8-K items (ADR 0017) and base rates by market and industry (ADR 0018). It starts after the docs and polish week (30 Nov – 6 Dec 2026: README and UI polish only). The full plan, by week, is in `docs/PRD.md`. Before week 1 code, write ADRs for the `events` table, the S3 raw layer and the daily digest; the large-cap scope gets its ADR in week 4. Open questions are listed in the PRD's M5 section. ADR 0019 (alert-only worker) is approved: build it at the start of week 2, before news polling. It is done when every box is ticked:
 
 - [ ] An `events` table as a common index that points at the source tables (`source`, `event_type`, `ticker`, `link_confidence`, `published_at`, `first_seen_at`, `known_at`, `payload_ref`); `filings` stays as it is, the Alerts list reads from `events`, and alerts and base rates are the same before and after
 - [ ] Raw payloads stored in S3 unchanged, partitioned by source and date, never overwritten; news batched hourly; XBRL stored only when its content changes
 - [ ] Daily digest to Slack at a fixed New York time, sent even on quiet days, with poll and event counts
+- [ ] The alert-only worker from ADR 0019, so news work never delays the SEC poll
 - [ ] News from Finnhub, and from GlobeNewswire for watchlist companies that use it, into `events`: SimHash dedupe across sources, `known_at`, ticker linking as its own step with a confidence; one story from several sources appears once
 - [ ] Slack gets only a company's own press releases with a high-confidence ticker link; other news shows in the app and the digest
 - [ ] Rules-based sentiment v1 (carried over from the prototype) as a versioned derived layer that can be recomputed from the raw payloads
@@ -31,7 +32,7 @@ All seven boxes were ticked on 28 Nov 2026: key financials from XBRL (ADR 0020),
 
 ### M2, evidence harness: done
 
-All eight boxes were ticked on 28 Nov 2026: the as-of layer (ADR 0011), market-wide bars (ADR 0012), splits (ADR 0013), insider purchases (ADR 0014), the base-rate calculator (ADR 0015), 8-K history (ADR 0017), base rates on high alerts (ADR 0018) and the insider-buying write-up (`docs/research/insider-buying.md`). ADR 0019 (alert-only worker, shared rate limits) is proposed; build it only once the owner says go.
+All eight boxes were ticked on 28 Nov 2026: the as-of layer (ADR 0011), market-wide bars (ADR 0012), splits (ADR 0013), insider purchases (ADR 0014), the base-rate calculator (ADR 0015), 8-K history (ADR 0017), base rates on high alerts (ADR 0018) and the insider-buying write-up (`docs/research/insider-buying.md`). ADR 0019 (alert-only worker, shared rate limits) was approved by the owner on 29 Nov 2026; it is built at the start of M5 week 2.
 
 ### M1, alerts live: one box left
 
