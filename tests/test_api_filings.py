@@ -156,7 +156,35 @@ def test_filings_are_listed_newest_first_with_ticker_items_and_link(signed_in_cl
             "delivered_at": None,
             "detail": "classified before the Slack notifier was switched on",
         },
+        # The items say what it is, so no description; news for both companies.
+        "description": [],
+        "history": False,
     }
+
+
+def test_rows_without_items_say_what_the_filing_is(signed_in_client, connect_app_db) -> None:
+    _seed(connect_app_db)
+    conn = connect_app_db()
+    with conn.cursor() as cursor:
+        # A Form 4 whose XML is not read yet, and a form nobody has described.
+        for accession, form in (("0001018724-26-000005", "4"), ("0001018724-26-000006", "1-U")):
+            cursor.execute(
+                "INSERT INTO filings (accession_no, cik, form_type, items, filed_date, accepted_at, known_at) "
+                "VALUES (%s, %s, %s, '{}', '2026-11-19', '2026-11-19 15:00+00', '2026-11-19 15:00+00')",
+                (accession, AMZN_CIK, form),
+            )
+    conn.commit()
+
+    by_accession = {f["accession_no"]: f for f in signed_in_client.get("/api/filings").json()["items"]}
+
+    # Two purchases add up as one kind; the sale is the larger kind, so it comes first.
+    assert by_accession["0001018724-26-000002"]["description"] == [
+        "Sale 9,999 sh, open-market purchase 1,400.5 sh",
+        "Jassy Andrew R · Director",
+    ]
+    assert by_accession["0001018724-26-000003"]["description"] == ["Quarterly report"]
+    assert by_accession["0001018724-26-000005"]["description"] == ["An insider's report of a trade"]
+    assert by_accession["0001018724-26-000006"]["description"] == []
 
 
 def test_filings_filter_by_ticker_form_and_eastern_date(signed_in_client, connect_app_db) -> None:
@@ -308,6 +336,24 @@ def test_history_has_no_detection_delay(signed_in_client, connect_app_db) -> Non
 
     assert detail["detection_delay_seconds"] is None
     assert detail["issuers"][0]["is_backfill"] is True
+    assert detail["history"] is True
+
+
+def test_a_filing_is_history_only_when_every_company_loaded_it_as_history(signed_in_client, connect_app_db) -> None:
+    _seed(connect_app_db)
+    conn = connect_app_db()
+    with conn.cursor() as cursor:
+        # NVDA's 8-K is history for NVDA but news for AMZN.
+        cursor.execute(
+            "UPDATE filing_issuers SET is_backfill = TRUE WHERE accession_no = '0001045810-26-000001' AND cik = %s",
+            (NVDA_CIK,),
+        )
+    conn.commit()
+
+    by_accession = {f["accession_no"]: f for f in signed_in_client.get("/api/filings").json()["items"]}
+
+    assert by_accession["0001045810-26-000001"]["history"] is False
+    assert by_accession["0000000001-26-000004"]["history"] is False  # no linked company at all
 
 
 def test_an_unknown_or_malformed_accession_is_refused(signed_in_client) -> None:
