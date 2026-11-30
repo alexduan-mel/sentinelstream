@@ -42,6 +42,14 @@ a {
   vertical-align: top;
 }
 
+/* Alerts: the heading row that starts each day spans the table, on the surface step, and is not
+   a link, so it neither highlights on hover nor shows a pointer. */
+.ant-table-wrapper .ant-table-tbody > tr.sentinel-day-row > td,
+.ant-table-wrapper .ant-table-tbody > tr.sentinel-day-row:hover > td {
+  @apply bg-bg-surface;
+  padding-block: 4px;
+}
+
 /* The Alerts reading pane slides in from the right as it opens. */
 @keyframes sentinel-slide-in {
   from {

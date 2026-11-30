@@ -240,7 +240,7 @@ describe("AlertsPage", () => {
     mockApi();
     renderPage();
 
-    const row = (await screen.findByText("NVDA")).closest("tr") as HTMLElement;
+    const row = (await screen.findByText("NVDA", { selector: "td" })).closest("tr") as HTMLElement;
     expect(within(row).getByText("8-K")).toBeTruthy();
     expect(
       within(row).getByText("Item 2.02 · Results of Operations and Financial Condition")
@@ -250,7 +250,7 @@ describe("AlertsPage", () => {
     expect(link.getAttribute("href")).toBe(earnings.sec_url);
     expect(link.getAttribute("target")).toBe("_blank");
 
-    const form4Row = screen.getByText("AMZN").closest("tr") as HTMLElement;
+    const form4Row = screen.getByText("AMZN", { selector: "td" }).closest("tr") as HTMLElement;
     expect(within(form4Row).queryByText(/^Item/)).toBeNull();
     expect(screen.getByRole("heading", { name: "Alerts · 2" })).toBeTruthy();
   });
@@ -272,7 +272,7 @@ describe("AlertsPage", () => {
     mockApi({ items: [form4, quarterly, earnings], total: 3 });
     renderPage();
 
-    await screen.findByText("NVDA");
+    await screen.findByText("NVDA", { selector: "td" });
     const headers = screen.getAllByRole("columnheader").map((cell) => cell.textContent);
     expect(headers).toEqual(["Accepted", "Ticker", "Form", "Item", "Materiality", "Pushed", ""]);
 
@@ -291,7 +291,7 @@ describe("AlertsPage", () => {
       .closest("tr")!;
     expect(within(low as HTMLElement).getByText("Low")).toBeTruthy();
 
-    const skipped = screen.getByText("NVDA").closest("tr") as HTMLElement;
+    const skipped = screen.getByText("NVDA", { selector: "td" }).closest("tr") as HTMLElement;
     fireEvent.mouseEnter(within(skipped).getByText("Skipped"));
     expect(
       await screen.findByText("Not pushed: classified before the Slack notifier was switched on")
@@ -332,10 +332,10 @@ describe("AlertsPage", () => {
     renderPage();
 
     expect(await screen.findByText(/^Polls every 5 min · /)).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: "High" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Low" }));
     await waitFor(() =>
       expect(
-        fetchMock.mock.calls.some(([input]) => String(input).includes("materiality=high"))
+        fetchMock.mock.calls.some(([input]) => String(input).includes("materiality=low"))
       ).toBe(true)
     );
   });
@@ -344,7 +344,7 @@ describe("AlertsPage", () => {
     mockApi({ items: [], total: 0 });
     renderPage();
 
-    expect(await screen.findByText("No filings yet")).toBeTruthy();
+    expect(await screen.findByText("No High filings yet")).toBeTruthy();
   });
 
   it("shows an error with Retry, and retries", async () => {
@@ -367,7 +367,7 @@ describe("AlertsPage", () => {
 
     expect(await screen.findByText("database unavailable")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(screen.getByText("NVDA")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("NVDA", { selector: "td" })).toBeTruthy());
   });
   it("opens a filing beside a narrow list, keeping the filters in the address", async () => {
     mockApi();
@@ -390,13 +390,13 @@ describe("AlertsPage", () => {
     const listCalls = () =>
       fetchMock.mock.calls.filter(([input]) => String(input).startsWith("/api/filings?")).length;
 
-    fireEvent.click(await screen.findByText("NVDA"));
+    fireEvent.click(await screen.findByText("NVDA", { selector: "td" }));
     expect(await screen.findByRole("heading", { name: "NVDA · 8-K" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/"));
     expect(screen.queryByRole("navigation", { name: "Alerts list" })).toBeNull();
 
-    fireEvent.click(screen.getByText("NVDA"));
+    fireEvent.click(screen.getByText("NVDA", { selector: "td" }));
     await screen.findByRole("heading", { name: "NVDA · 8-K" });
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/"));
@@ -511,6 +511,10 @@ describe("AlertsPage", () => {
       expect(screen.getByTestId("where").textContent).toBe("/?ticker=NVDA&materiality=low")
     );
     fireEvent.click(screen.getByRole("radio", { name: "All" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("where").textContent).toBe("/?ticker=NVDA&materiality=all")
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "High" }));
     await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/?ticker=NVDA"));
   });
 
@@ -522,7 +526,82 @@ describe("AlertsPage", () => {
     fireEvent.click(link);
     expect(screen.getByTestId("where").textContent).toBe("/");
 
-    fireEvent.click(screen.getByText("NVDA"));
+    fireEvent.click(screen.getByText("NVDA", { selector: "td" }));
     expect(await screen.findByRole("heading", { name: "NVDA · 8-K" })).toBeTruthy();
+  });
+
+  it("shows High filings unless asked for all of them", async () => {
+    const fetchMock = mockApi();
+    renderPage();
+    const lastQuery = () =>
+      fetchMock.mock.calls
+        .map(([input]) => String(input))
+        .filter((url) => url.startsWith("/api/filings?"))
+        .pop();
+
+    await screen.findByText("NVDA", { selector: "td" });
+    expect(lastQuery()).toContain("materiality=high");
+    expect((screen.getByRole("radio", { name: "High" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByTestId("where").textContent).toBe("/");
+
+    fireEvent.click(screen.getByRole("radio", { name: "All" }));
+    await waitFor(() => expect(lastQuery()).not.toContain("materiality="));
+  });
+
+  it("narrows to a company with one click on its chip, and back with All companies", async () => {
+    mockApi();
+    renderPage();
+    const chips = await screen.findByRole("group", { name: "Companies" });
+    const chip = (name: string) => within(chips).getByRole("button", { name });
+    await waitFor(() => expect(chip("NVDA")).toBeTruthy());
+    expect(chip("All companies").getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(chip("NVDA"));
+    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/?ticker=NVDA"));
+    expect(chip("NVDA").getAttribute("aria-pressed")).toBe("true");
+    expect(chip("All companies").getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(chip("AMZN"));
+    await waitFor(() =>
+      expect(screen.getByTestId("where").textContent).toBe("/?ticker=NVDA&ticker=AMZN")
+    );
+    fireEvent.click(chip("NVDA"));
+    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/?ticker=AMZN"));
+    fireEvent.click(chip("All companies"));
+    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/"));
+  });
+
+  it("keeps a chip for a ticker in the address that is no longer on the watchlist", async () => {
+    mockApi();
+    renderPage("/?ticker=MSFT");
+    const chips = await screen.findByRole("group", { name: "Companies" });
+    const msft = await within(chips).findByRole("button", { name: "MSFT" });
+    expect(msft.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("starts each day with a heading and shows clock times under it", async () => {
+    // AMZN's Form 4 at 04:30 UTC on 21 Nov is 23:30 ET on the 20th, the same day as NVDA's 8-K.
+    const older: Filing = { ...quarterly, accepted_at: "2026-11-18T15:00:00Z" };
+    mockApi({ items: [form4, earnings, older], total: 3 });
+    renderPage();
+
+    const headings = await screen.findAllByText(/^(Fri, Nov 20|Wed, Nov 18)$/);
+    expect(headings.map((h) => h.textContent)).toEqual(["Fri, Nov 20", "Wed, Nov 18"]);
+    const nvda = screen.getByText("NVDA", { selector: "td" }).closest("tr") as HTMLElement;
+    expect(within(nvda).getByText("16:05 ET")).toBeTruthy();
+    // A heading row is not a filing: clicking it opens nothing.
+    fireEvent.click(headings[0]);
+    expect(screen.getByTestId("where").textContent).toBe("/");
+  });
+
+  it("pages below the table and keeps the page in the address", async () => {
+    mockApi({ items: [form4, earnings], total: 120 });
+    renderPage();
+    await screen.findByText("NVDA", { selector: "td" });
+
+    const pager = document.querySelector(".ant-pagination") as HTMLElement;
+    expect(pager).toBeTruthy();
+    fireEvent.click(within(pager).getByText("2"));
+    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/?page=2"));
   });
 });
