@@ -29,6 +29,11 @@ export type Filing = {
   purchase_shares: number | null;
   /** Set once the filing was queued for Slack. */
   slack: SlackDelivery | null;
+  /** Plain lines saying what it is, when there are no 8-K items: a Form 4's trades and who filed
+   *  it, else what the form is for. Empty with items, or for a form not described. */
+  description: string[];
+  /** Loaded as history for every company it is listed under, so never queued for Slack. */
+  history: boolean;
 };
 
 export type FilingPage = { items: Filing[]; total: number };

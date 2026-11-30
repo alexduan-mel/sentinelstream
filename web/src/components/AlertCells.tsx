@@ -37,6 +37,44 @@ export function MaterialityTag({ filing }: { filing: Filing }) {
   return filing.materiality_reason ? <Hint text={filing.materiality_reason}>{tag}</Hint> : tag;
 }
 
+/**
+ * The list's one cell for both questions a reader asks of an alert: how material, and did it reach
+ * Slack. Low is the tag alone, since Low filings are never pushed. A high one adds its delivery, or
+ * says why there is none: loaded as history, or not queued yet (the poll that found it queues it).
+ */
+export function AlertCell({ filing }: { filing: Filing }) {
+  if (filing.materiality !== "high") return <MaterialityTag filing={filing} />;
+  let status: ReactNode;
+  if (filing.slack?.status === "delivered") {
+    status = (
+      <span>
+        <Muted>Pushed </Muted>
+        <Timestamp value={filing.slack.delivered_at} />
+      </span>
+    );
+  } else if (filing.slack) {
+    status = <Pushed slack={filing.slack} />;
+  } else if (filing.history) {
+    status = (
+      <Hint text="Loaded as history when the company was added, so never sent to Slack. Only filings found by the 5-minute check are.">
+        <Muted>History</Muted>
+      </Hint>
+    );
+  } else {
+    status = (
+      <Hint text="Not queued for Slack yet: the next poll queues it">
+        <Muted>Not queued yet</Muted>
+      </Hint>
+    );
+  }
+  return (
+    <span className="flex flex-wrap items-center gap-x-8">
+      <MaterialityTag filing={filing} />
+      {status}
+    </span>
+  );
+}
+
 /** The Slack time once delivered; "Queued" while waiting; "Skipped" if it will never be sent. */
 export function Pushed({ slack }: { slack: SlackDelivery | null }) {
   if (slack?.status === "delivered") return <Timestamp value={slack.delivered_at} />;

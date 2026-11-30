@@ -74,7 +74,9 @@ const earnings: Filing = {
     status: "skipped",
     delivered_at: null,
     detail: "classified before the Slack notifier was switched on"
-  }
+  },
+  description: [],
+  history: false
 };
 
 const form4: Filing = {
@@ -89,7 +91,9 @@ const form4: Filing = {
   materiality: "high",
   materiality_reason: "Open-market purchase by Jassy Andrew R (Director)",
   purchase_shares: 12400,
-  slack: { status: "delivered", delivered_at: "2026-11-21T04:34:10Z", detail: null }
+  slack: { status: "delivered", delivered_at: "2026-11-21T04:34:10Z", detail: null },
+  description: ["Open-market purchase 12,400 sh", "Jassy Andrew R · Director"],
+  history: false
 };
 
 const quarterly: Filing = {
@@ -99,7 +103,8 @@ const quarterly: Filing = {
   materiality: "low",
   materiality_reason: "10-Q: not pushed in v0",
   purchase_shares: null,
-  slack: null
+  slack: null,
+  description: ["Quarterly report"]
 };
 
 const poller: TaskDefinition = {
@@ -274,14 +279,22 @@ describe("AlertsPage", () => {
 
     await screen.findByText("NVDA", { selector: "td" });
     const headers = screen.getAllByRole("columnheader").map((cell) => cell.textContent);
-    expect(headers).toEqual(["Accepted", "Ticker", "Form", "Item", "Materiality", "Pushed", ""]);
+    expect(headers).toEqual([
+      "Accepted",
+      "Ticker",
+      "Form",
+      "Description",
+      "Materiality · Slack",
+      ""
+    ]);
 
     const purchase = screen
       .getByRole("link", { name: /0001018724-26-000002 on SEC EDGAR/ })
       .closest("tr")!;
     expect(
-      within(purchase as HTMLElement).getByText("Open-market purchase · 12,400 sh")
+      within(purchase as HTMLElement).getByText("Open-market purchase 12,400 sh")
     ).toBeTruthy();
+    expect(within(purchase as HTMLElement).getByText("Jassy Andrew R · Director")).toBeTruthy();
     fireEvent.mouseEnter(within(purchase as HTMLElement).getByText("High"));
     expect(await screen.findByText(form4.materiality_reason!)).toBeTruthy();
     expect(within(purchase as HTMLElement).getByText("Nov 20 23:34 ET")).toBeTruthy();
@@ -290,11 +303,33 @@ describe("AlertsPage", () => {
       .getByRole("link", { name: /0001018724-26-000003 on SEC EDGAR/ })
       .closest("tr")!;
     expect(within(low as HTMLElement).getByText("Low")).toBeTruthy();
+    expect(within(low as HTMLElement).getByText("Quarterly report")).toBeTruthy();
+    // Low filings are never pushed, so the cell says nothing about Slack.
+    expect(within(low as HTMLElement).queryByText(/Pushed|Skipped|History|Queued/)).toBeNull();
 
     const skipped = screen.getByText("NVDA", { selector: "td" }).closest("tr") as HTMLElement;
     fireEvent.mouseEnter(within(skipped).getByText("Skipped"));
     expect(
       await screen.findByText("Not pushed: classified before the Slack notifier was switched on")
+    ).toBeTruthy();
+  });
+
+  it("says why a High filing has no Slack delivery: history, or not queued yet", async () => {
+    const history: Filing = {
+      ...earnings,
+      accession_no: "0001045810-26-000007",
+      slack: null,
+      history: true
+    };
+    const fresh: Filing = { ...earnings, accession_no: "0001045810-26-000008", slack: null };
+    mockApi({ items: [history, fresh], total: 2 });
+    renderPage();
+
+    fireEvent.mouseEnter(await screen.findByText("History"));
+    expect(await screen.findByText(/^Loaded as history when the company was added/)).toBeTruthy();
+    fireEvent.mouseEnter(screen.getByText("Not queued yet"));
+    expect(
+      await screen.findByText("Not queued for Slack yet: the next poll queues it")
     ).toBeTruthy();
   });
 
