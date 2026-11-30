@@ -79,14 +79,6 @@ export function itemLabel(item: FilingItem): string {
   return item.title ? `Item ${item.number} · ${item.title}` : `Item ${item.number}`;
 }
 
-const shareFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-
-/** "Open-market purchase · 12,400 sh" for a high Form 4, else null. */
-export function purchaseLabel(filing: Filing): string | null {
-  if (filing.purchase_shares === null) return null;
-  return `Open-market purchase · ${shareFormat.format(filing.purchase_shares)} sh`;
-}
-
 export const SEC_POLL_TASK = "ingest_sec_filings";
 
 /** "Polls every 5 min · last ran 2m ago · next in 3m", from the SEC poller's task definition. */

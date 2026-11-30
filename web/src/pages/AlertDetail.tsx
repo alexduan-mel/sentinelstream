@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Descriptions, Space, Table, Tag, Typography, type TableColumnsType } from "antd";
+import { Collapse, Descriptions, Space, Table, Tag, Typography, type TableColumnsType } from "antd";
 import { Link } from "react-router-dom";
 
 import { errorMessage } from "../api/client";
@@ -8,12 +8,11 @@ import {
   formLabel,
   getFiling,
   itemLabel,
-  purchaseLabel,
   type FilingDetail,
   type FilingIssuer,
   type Form4Transaction
 } from "../api/filings";
-import { Hint, MaterialityTag, Pushed } from "../components/AlertCells";
+import { AlertCell, Hint, Pushed } from "../components/AlertCells";
 import { BaseRateSection } from "../components/BaseRates";
 import { LoadError } from "../components/LoadError";
 import { SectionTitle } from "../components/PageTitle";
@@ -145,6 +144,26 @@ const transactionColumns: TableColumnsType<Form4Transaction> = [
   }
 ];
 
+/** Whether "Filing record" is open, remembered per browser: someone checking delivery times wants
+ *  it open on every alert they step through, someone reading wants it out of the way. */
+const RECORD_OPEN_KEY = "sentinelstream.alertRecordOpen";
+
+function readRecordOpen(): boolean {
+  try {
+    return window.localStorage.getItem(RECORD_OPEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveRecordOpen(open: boolean): void {
+  try {
+    window.localStorage.setItem(RECORD_OPEN_KEY, open ? "1" : "0");
+  } catch {
+    // Not remembered; the section still opens and closes for this visit.
+  }
+}
+
 /** Details already loaded this session, so stepping back to one is instant. */
 const detailCache = new Map<string, FilingDetail>();
 
@@ -154,8 +173,9 @@ export function clearDetailCache(): void {
 }
 
 /**
- * One filing: what it is, why it was or was not pushed, how fast, and its Form 4 rows (DESIGN.md).
- * Shown in the Alerts page's reading pane; ``toolbar`` holds the pane's Newer, Older and close.
+ * One filing, in reading order (DESIGN.md, Alert detail): what it is and says, then what followed
+ * similar filings, then the record of how it was found and pushed, collapsed. Shown in the Alerts
+ * page's reading pane; ``toolbar`` holds the pane's Newer, Older and close.
  */
 export function AlertDetail({
   accessionNo,
@@ -196,6 +216,8 @@ export function AlertDetail({
     void load();
   }, [load]);
 
+  const [recordOpen, setRecordOpen] = useState(readRecordOpen);
+
   const bar = toolbar ? <div className="flex justify-end">{toolbar}</div> : null;
   if (state.error) {
     return (
@@ -215,162 +237,81 @@ export function AlertDetail({
     );
   }
 
-  const items = filing.items.map(itemLabel);
-  const purchase = purchaseLabel(filing);
-  if (purchase) items.push(purchase);
+  // The same lines as the list's Description: 8-K items, else what the filing is in plain words.
+  const lines = filing.items.length > 0 ? filing.items.map(itemLabel) : filing.description;
   const title = `${filing.tickers.join(", ") || `CIK ${filing.cik}`} · ${formLabel(filing.form_type)}`;
+  const latency =
+    filing.slack?.status === "delivered" && filing.alert_latency_seconds !== null
+      ? `${formatDuration(filing.alert_latency_seconds)} after EDGAR accepted it`
+      : null;
+  const listedUnder = filing.issuers.length;
 
   return (
-    <Space orientation="vertical" size={16} className="w-full">
+    <Space orientation="vertical" size={24} className="w-full">
       <Space orientation="vertical" size={4} className="w-full">
         <div className="flex flex-wrap items-start justify-between gap-8">
-          <Space size={12} align="center">
-            <Typography.Title level={2} className="!m-0 !text-page-title">
-              {title}
-            </Typography.Title>
-            <MaterialityTag filing={filing} />
-          </Space>
+          <Typography.Title level={2} className="!m-0 !text-page-title">
+            {title}
+          </Typography.Title>
           {toolbar}
         </div>
-        {items.map((label) => (
-          <div key={label}>{label}</div>
-        ))}
+        <div className="flex flex-wrap items-center gap-x-8">
+          <AlertCell filing={filing} />
+          {latency && <Muted>{`· ${latency}`}</Muted>}
+        </div>
         {filing.materiality === "high" && filing.materiality_reason && (
           <Muted>{`Flagged: ${filing.materiality_reason}`}</Muted>
         )}
-        {filing.tickers.length > 0 && (
-          <div>
-            <Muted>Key financials: </Muted>
-            {filing.tickers.map((ticker, index) => (
-              <span key={ticker}>
-                {index > 0 && ", "}
-                <Link to={`/watchlist/${encodeURIComponent(ticker)}`}>{ticker}</Link>
-              </span>
-            ))}
-          </div>
-        )}
-        {filing.tickers.length > 0 && (
-          <div>
-            <Muted>Log a decision: </Muted>
-            {filing.tickers.map((ticker, index) => (
-              <span key={ticker}>
-                {index > 0 && ", "}
-                <Link
-                  to={`/journal/new?ticker=${encodeURIComponent(ticker)}&alert=${filing.accession_no}`}
-                  aria-label={`Log a decision on ${ticker}`}
-                >
-                  {ticker}
-                </Link>
-              </span>
-            ))}
-          </div>
-        )}
+        <div className="mt-8">
+          {lines.map((line, index) => (
+            <div
+              key={line}
+              className={index > 0 && filing.items.length === 0 ? "text-text-muted" : ""}
+            >
+              {line}
+            </div>
+          ))}
+        </div>
+        <Space size={16} wrap className="mt-8">
+          <a
+            href={filing.primary_document_url ?? filing.sec_url}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Read the filing on SEC ↗
+          </a>
+          {filing.tickers.length > 0 && (
+            <span>
+              <Muted>Key financials: </Muted>
+              {filing.tickers.map((ticker, index) => (
+                <span key={ticker}>
+                  {index > 0 && ", "}
+                  <Link to={`/watchlist/${encodeURIComponent(ticker)}`}>{ticker}</Link>
+                </span>
+              ))}
+            </span>
+          )}
+          {filing.tickers.length > 0 && (
+            <span>
+              <Muted>Log a decision: </Muted>
+              {filing.tickers.map((ticker, index) => (
+                <span key={ticker}>
+                  {index > 0 && ", "}
+                  <Link
+                    to={`/journal/new?ticker=${encodeURIComponent(ticker)}&alert=${filing.accession_no}`}
+                    aria-label={`Log a decision on ${ticker}`}
+                  >
+                    {ticker}
+                  </Link>
+                </span>
+              ))}
+            </span>
+          )}
+        </Space>
       </Space>
 
-      <Descriptions
-        bordered
-        size="small"
-        column={2}
-        items={[
-          {
-            key: "accepted",
-            label: "Accepted by EDGAR",
-            children: <Timestamp value={filing.accepted_at} />
-          },
-          {
-            key: "pushed",
-            label: "Pushed to Slack",
-            children: <Pushed slack={filing.slack} />
-          },
-          {
-            key: "seen",
-            label: "First seen by the poller",
-            children: <Timestamp value={filing.first_seen_at} />
-          },
-          {
-            key: "detection",
-            label: "Detection delay",
-            children:
-              filing.detection_delay_seconds === null ? (
-                <Hint text="Loaded as history when the company was first polled or onboarded, so the gap says nothing about polling">
-                  <Muted>History</Muted>
-                </Hint>
-              ) : (
-                formatDuration(filing.detection_delay_seconds)
-              )
-          },
-          {
-            key: "latency",
-            label: "Acceptance to Slack",
-            children:
-              filing.alert_latency_seconds === null ? (
-                <Muted>{EMPTY}</Muted>
-              ) : (
-                formatDuration(filing.alert_latency_seconds)
-              )
-          },
-          {
-            key: "attempts",
-            label: "Slack attempts",
-            children: filing.slack_attempts ?? <Muted>{EMPTY}</Muted>
-          },
-          {
-            key: "accession",
-            label: "Accession number",
-            children: (
-              <Typography.Text className="font-mono" copyable>
-                {filing.accession_no}
-              </Typography.Text>
-            )
-          },
-          {
-            key: "cik",
-            label: "Filer CIK",
-            children: <span className="font-mono">{filing.cik}</span>
-          },
-          { key: "filed", label: "Filing date", children: filing.filed_date },
-          {
-            key: "report",
-            label: "Period of report",
-            children: filing.report_date ?? <Muted>{EMPTY}</Muted>
-          },
-          {
-            key: "document",
-            label: "Primary document",
-            children: filing.primary_document_url ? (
-              <a href={filing.primary_document_url} target="_blank" rel="noopener noreferrer">
-                {filing.primary_document} ↗
-              </a>
-            ) : (
-              <Muted>{EMPTY}</Muted>
-            )
-          },
-          {
-            key: "index",
-            label: "Filing index",
-            children: (
-              <a href={filing.sec_url} target="_blank" rel="noopener noreferrer">
-                SEC ↗
-              </a>
-            )
-          }
-        ]}
-      />
-
-      {filing.materiality === "high" && <BaseRateSection rates={filing.base_rates ?? []} />}
-
-      <SectionTitle>Companies it is listed under</SectionTitle>
-      <Table<FilingIssuer>
-        rowKey="cik"
-        size="small"
-        tableLayout="fixed"
-        columns={issuerColumns}
-        dataSource={filing.issuers}
-        pagination={false}
-      />
-
       {filing.form4_transactions.length > 0 && (
-        <>
+        <Space orientation="vertical" size={8} className="w-full">
           <SectionTitle>Form 4 transactions</SectionTitle>
           <Table<Form4Transaction>
             rowKey="line_no"
@@ -380,8 +321,142 @@ export function AlertDetail({
             dataSource={filing.form4_transactions}
             pagination={false}
           />
-        </>
+        </Space>
       )}
+
+      {filing.materiality === "high" && <BaseRateSection rates={filing.base_rates ?? []} />}
+
+      <Collapse
+        ghost
+        size="small"
+        activeKey={recordOpen ? ["record"] : []}
+        onChange={(keys) => {
+          const open = keys.includes("record");
+          setRecordOpen(open);
+          saveRecordOpen(open);
+        }}
+        items={[
+          {
+            key: "record",
+            label: (
+              <span>
+                <span className="font-semibold">Filing record</span>
+                <Muted>
+                  {` · when EDGAR accepted it, when it was seen and pushed, its identifiers, and the ${
+                    listedUnder === 1 ? "company" : `${listedUnder} companies`
+                  } it is listed under`}
+                </Muted>
+              </span>
+            ),
+            children: (
+              <Space orientation="vertical" size={16} className="w-full">
+                <Descriptions
+                  bordered
+                  size="small"
+                  column={2}
+                  items={[
+                    {
+                      key: "accepted",
+                      label: "Accepted by EDGAR",
+                      children: <Timestamp value={filing.accepted_at} />
+                    },
+                    {
+                      key: "pushed",
+                      label: "Pushed to Slack",
+                      children: <Pushed slack={filing.slack} />
+                    },
+                    {
+                      key: "seen",
+                      label: "First seen by the poller",
+                      children: <Timestamp value={filing.first_seen_at} />
+                    },
+                    {
+                      key: "detection",
+                      label: "Detection delay",
+                      children:
+                        filing.detection_delay_seconds === null ? (
+                          <Hint text="Loaded as history when the company was first polled or onboarded, so the gap says nothing about polling">
+                            <Muted>History</Muted>
+                          </Hint>
+                        ) : (
+                          formatDuration(filing.detection_delay_seconds)
+                        )
+                    },
+                    {
+                      key: "latency",
+                      label: "Acceptance to Slack",
+                      children:
+                        filing.alert_latency_seconds === null ? (
+                          <Muted>{EMPTY}</Muted>
+                        ) : (
+                          formatDuration(filing.alert_latency_seconds)
+                        )
+                    },
+                    {
+                      key: "attempts",
+                      label: "Slack attempts",
+                      children: filing.slack_attempts ?? <Muted>{EMPTY}</Muted>
+                    },
+                    {
+                      key: "accession",
+                      label: "Accession number",
+                      children: (
+                        <Typography.Text className="font-mono" copyable>
+                          {filing.accession_no}
+                        </Typography.Text>
+                      )
+                    },
+                    {
+                      key: "cik",
+                      label: "Filer CIK",
+                      children: <span className="font-mono">{filing.cik}</span>
+                    },
+                    { key: "filed", label: "Filing date", children: filing.filed_date },
+                    {
+                      key: "report",
+                      label: "Period of report",
+                      children: filing.report_date ?? <Muted>{EMPTY}</Muted>
+                    },
+                    {
+                      key: "document",
+                      label: "Primary document",
+                      children: filing.primary_document_url ? (
+                        <a
+                          href={filing.primary_document_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {filing.primary_document} ↗
+                        </a>
+                      ) : (
+                        <Muted>{EMPTY}</Muted>
+                      )
+                    },
+                    {
+                      key: "index",
+                      label: "Filing index",
+                      children: (
+                        <a href={filing.sec_url} target="_blank" rel="noopener noreferrer">
+                          SEC ↗
+                        </a>
+                      )
+                    }
+                  ]}
+                />
+                <SectionTitle>Companies it is listed under</SectionTitle>
+                <Table<FilingIssuer>
+                  rowKey="cik"
+                  size="small"
+                  tableLayout="fixed"
+                  columns={issuerColumns}
+                  dataSource={filing.issuers}
+                  pagination={false}
+                />
+              </Space>
+            )
+          }
+        ]}
+      />
     </Space>
   );
 }
