@@ -14,6 +14,7 @@ export function browserZone(): string {
 type Formatters = {
   clock: Intl.DateTimeFormat;
   day: Intl.DateTimeFormat;
+  weekday: Intl.DateTimeFormat;
   year: Intl.DateTimeFormat;
   dateKey: Intl.DateTimeFormat;
   name: Intl.DateTimeFormat;
@@ -32,6 +33,7 @@ function formatters(zone: string): Formatters {
         hourCycle: "h23"
       }),
       day: new Intl.DateTimeFormat("en-US", { timeZone: zone, month: "short", day: "numeric" }),
+      weekday: new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short" }),
       year: new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric" }),
       dateKey: new Intl.DateTimeFormat("en-CA", {
         timeZone: zone,
@@ -79,6 +81,46 @@ export function formatTime(
     return { text: `${day} ${clock}`, relative: null };
   }
   return { text: `${day}, ${f.year.format(date)} ${clock}`, relative: null };
+}
+
+/** The clock time alone, for rows under a day heading: "16:10 ET", with "8m ago" for today. */
+export function formatClock(
+  iso: string,
+  now: Date = new Date(),
+  zone: string = US_EASTERN
+): FormattedTime {
+  const date = new Date(iso);
+  const f = formatters(zone);
+  const today = f.dateKey.format(date) === f.dateKey.format(now);
+  return {
+    text: `${f.clock.format(date)} ${zoneLabel(date, zone)}`,
+    relative: today ? formatRelative(date, now) : null
+  };
+}
+
+/** The calendar day a moment falls on in the zone, "2026-11-25": what day headings group by. */
+export function dayKey(iso: string, zone: string = US_EASTERN): string {
+  return formatters(zone).dateKey.format(new Date(iso));
+}
+
+/** The day before a "YYYY-MM-DD" key. Calendar arithmetic, so daylight saving can't shift it. */
+function previousDayKey(key: string): string {
+  const day = new Date(`${key}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - 1);
+  return day.toISOString().slice(0, 10);
+}
+
+/** "Today · Mon, Nov 30", "Yesterday · Sun, Nov 29", "Wed, Nov 25", "Thu, Dec 4, 2025". */
+export function dayHeading(iso: string, now: Date = new Date(), zone: string = US_EASTERN): string {
+  const date = new Date(iso);
+  const f = formatters(zone);
+  let label = `${f.weekday.format(date)}, ${f.day.format(date)}`;
+  if (f.year.format(date) !== f.year.format(now)) label += `, ${f.year.format(date)}`;
+  const key = f.dateKey.format(date);
+  const today = f.dateKey.format(now);
+  if (key === today) return `Today · ${label}`;
+  if (key === previousDayKey(today)) return `Yesterday · ${label}`;
+  return label;
 }
 
 /** The same moment with its date, in another zone, for hover text: "Nov 26 16:05 ET". */

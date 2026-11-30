@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { formatDuration, formatInZone, formatRelative, formatTime, zoneLabel } from "./time";
+import {
+  dayHeading,
+  dayKey,
+  formatClock,
+  formatDuration,
+  formatInZone,
+  formatRelative,
+  formatTime,
+  zoneLabel
+} from "./time";
 
 const MELBOURNE = "Australia/Melbourne";
 
@@ -83,5 +92,36 @@ describe("formatDuration", () => {
     [3780, "1h 3m"]
   ])("%f seconds reads %s", (seconds, expected) => {
     expect(formatDuration(seconds)).toBe(expected);
+  });
+});
+
+describe("day headings", () => {
+  it("names today and yesterday, then the weekday and date, with the year only when it differs", () => {
+    expect(dayHeading("2026-11-25T14:52:00Z", NOW)).toBe("Today · Wed, Nov 25");
+    expect(dayHeading("2026-11-24T21:10:00Z", NOW)).toBe("Yesterday · Tue, Nov 24");
+    expect(dayHeading("2026-11-20T21:05:00Z", NOW)).toBe("Fri, Nov 20");
+    expect(dayHeading("2025-12-04T15:00:00Z", NOW)).toBe("Thu, Dec 4, 2025");
+  });
+
+  it("groups by the calendar day in the zone shown", () => {
+    // 04:30 UTC on 21 Nov is 23:30 ET on the 20th, but 15:30 AEDT on the 21st.
+    expect(dayKey("2026-11-21T04:30:00Z")).toBe("2026-11-20");
+    expect(dayKey("2026-11-21T04:30:00Z", MELBOURNE)).toBe("2026-11-21");
+    expect(dayHeading("2026-11-21T04:30:00Z", NOW, MELBOURNE)).toBe("Sat, Nov 21");
+  });
+
+  it("finds yesterday across a daylight-saving change", () => {
+    // US clocks went back on Sunday 1 Nov 2026; that day had 25 hours in ET.
+    const monday = new Date("2026-11-02T15:00:00Z");
+    expect(dayHeading("2026-11-01T04:30:00Z", monday)).toBe("Yesterday · Sun, Nov 1");
+    expect(dayHeading("2026-11-01T03:30:00Z", monday)).toBe("Sat, Oct 31");
+  });
+
+  it("gives the clock time alone, with a relative time only for today", () => {
+    expect(formatClock("2026-11-25T14:52:00Z", NOW)).toEqual({
+      text: "09:52 ET",
+      relative: "8m ago"
+    });
+    expect(formatClock("2026-11-20T21:05:00Z", NOW)).toEqual({ text: "16:05 ET", relative: null });
   });
 });

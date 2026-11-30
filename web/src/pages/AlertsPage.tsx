@@ -5,6 +5,7 @@ import {
   Alert,
   Button,
   DatePicker,
+  Pagination,
   Segmented,
   Select,
   Space,
@@ -37,7 +38,7 @@ import { LoadError } from "../components/LoadError";
 import { PageTitle } from "../components/PageTitle";
 import { EMPTY, Timestamp } from "../components/Timestamp";
 import { AlertDetail, clearDetailCache } from "./AlertDetail";
-import { formatRelative, formatTime, zoneLabel } from "../lib/time";
+import { dayHeading, dayKey, formatClock, formatRelative, zoneLabel } from "../lib/time";
 import { useTimeZone } from "../lib/timeZone";
 
 export const FILINGS_PAGE_SIZE = 50;
@@ -68,12 +69,12 @@ function Items({ filing }: { filing: Filing }) {
   );
 }
 
-const columns: TableColumnsType<Filing> = [
+const filingColumns: TableColumnsType<Filing> = [
   {
     title: "Accepted",
     dataIndex: "accepted_at",
     width: 180,
-    render: (value: string) => <Timestamp value={value} />
+    render: (value: string) => <Timestamp value={value} clockOnly />
   },
   {
     title: "Ticker",
@@ -135,6 +136,91 @@ const columns: TableColumnsType<Filing> = [
     )
   }
 ];
+
+/** A heading row that starts each calendar day (in the zone shown) within the page. */
+type DayRow = { day: string; label: string };
+type Row = Filing | DayRow;
+
+function isDay(row: Row): row is DayRow {
+  return "day" in row;
+}
+
+/** The filings with a heading before the first filing of each day. They arrive newest first. */
+function withDayHeadings<T extends { accepted_at: string }>(
+  filings: T[],
+  now: Date,
+  zone: string
+): (T | DayRow)[] {
+  const rows: (T | DayRow)[] = [];
+  let current: string | null = null;
+  for (const filing of filings) {
+    const day = dayKey(filing.accepted_at, zone);
+    if (day !== current) {
+      rows.push({ day, label: dayHeading(filing.accepted_at, now, zone) });
+      current = day;
+    }
+    rows.push(filing);
+  }
+  return rows;
+}
+
+/** The filing columns, with a day row spanning all of them and showing its heading. */
+const columns: TableColumnsType<Row> = filingColumns.map((column, index) => ({
+  ...column,
+  onCell: (row: Row) => (isDay(row) ? { colSpan: index === 0 ? filingColumns.length : 0 } : {}),
+  render: (value: unknown, row: Row, rowIndex: number) => {
+    if (isDay(row)) return index === 0 ? <DayHeading label={row.label} /> : null;
+    return column.render ? column.render(value, row, rowIndex) : (value as string);
+  }
+})) as TableColumnsType<Row>;
+
+function DayHeading({ label }: { label: string }) {
+  return <span className="text-secondary font-medium text-text-secondary">{label}</span>;
+}
+
+/**
+ * One chip per watchlist company, so narrowing to a company is one click. Each chip toggles, so
+ * several can be on; "All companies" clears them.
+ */
+function CompanyChips({
+  options,
+  selected,
+  onChange
+}: {
+  options: string[];
+  selected: string[];
+  onChange: (tickers: string[]) => void;
+}) {
+  // A ticker in the address but no longer on the watchlist still shows, so it can be turned off.
+  const shown = [...options, ...selected.filter((ticker) => !options.includes(ticker))];
+  const chip = (label: string, pressed: boolean, onClick: () => void) => (
+    <button
+      key={label}
+      type="button"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={`h-24 cursor-pointer rounded border border-solid px-8 text-body ${
+        pressed
+          ? "border-semantic-info bg-state-selected text-text-primary"
+          : "border-border-default bg-transparent text-text-secondary hover:bg-state-hover"
+      }`}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div role="group" aria-label="Companies" className="flex flex-wrap items-center gap-4">
+      {chip("All companies", selected.length === 0, () => onChange([]))}
+      {shown.map((ticker) =>
+        chip(ticker, selected.includes(ticker), () =>
+          onChange(
+            selected.includes(ticker) ? selected.filter((t) => t !== ticker) : [...selected, ticker]
+          )
+        )
+      )}
+    </div>
+  );
+}
 
 function DetailsLink({ accessionNo }: { accessionNo: string }) {
   const { search } = useLocation();
@@ -203,7 +289,7 @@ function CompactRow({
       type="button"
       onClick={onOpen}
       aria-current={selected ? "true" : undefined}
-      aria-label={`${who} ${filing.form_type}, accepted ${formatTime(filing.accepted_at, undefined, zone).text}`}
+      aria-label={`${who} ${filing.form_type}, accepted ${formatClock(filing.accepted_at, undefined, zone).text}`}
       className={`block w-full cursor-pointer border-0 border-b border-l-2 border-solid border-b-border-default px-8 py-6 text-left ${
         selected
           ? "border-l-semantic-info bg-bg-elevated"
@@ -219,7 +305,7 @@ function CompactRow({
         )}
       </div>
       <div className="text-secondary text-text-muted">
-        {formatTime(filing.accepted_at, undefined, zone).text}
+        {formatClock(filing.accepted_at, undefined, zone).text}
       </div>
     </button>
   );
@@ -233,8 +319,9 @@ type Filters = {
   page: number;
 };
 
-/** The list's filters live in the address (?ticker=NVDA&materiality=high&page=2), so Back,
- *  "← Alerts" and bookmarks all return to the same view. */
+/** The list's filters live in the address (?ticker=NVDA&materiality=all&page=2), so Back,
+ *  "← Alerts" and bookmarks all return to the same view. The list shows High filings unless the
+ *  address asks for all or Low ones; ``materiality=high`` from older links means the same. */
 function readFilters(params: URLSearchParams): Filters {
   const from = params.get("from") ?? "";
   const to = params.get("to") ?? "";
@@ -243,7 +330,7 @@ function readFilters(params: URLSearchParams): Filters {
     tickers: params.getAll("ticker"),
     formTypes: params.getAll("form"),
     range: from || to ? [from, to] : null,
-    materiality: level === "high" || level === "low" ? level : "all",
+    materiality: level === "all" || level === "low" ? level : "high",
     page: Math.max(1, Number.parseInt(params.get("page") ?? "1", 10) || 1)
   };
 }
@@ -389,6 +476,7 @@ export function AlertsPage() {
   }, []);
 
   const items = useMemo(() => filings.data?.items ?? [], [filings.data]);
+  const rows = useMemo(() => withDayHeadings(items, now, timeZone), [items, now, timeZone]);
   const total = filings.data?.total ?? 0;
   const lastPage = Math.max(1, Math.ceil(total / FILINGS_PAGE_SIZE));
   const index = openAccession ? items.findIndex((f) => f.accession_no === openAccession) : -1;
@@ -466,7 +554,7 @@ export function AlertsPage() {
   }, [openAccession, step, close]);
 
   const filtered =
-    tickers.length > 0 || formTypes.length > 0 || range !== null || materiality !== "all";
+    tickers.length > 0 || formTypes.length > 0 || range !== null || materiality !== "high";
   const poll = pollLine(poller, now);
   const zone = zoneLabel(now, timeZone);
   const updated =
@@ -550,24 +638,20 @@ export function AlertsPage() {
 
   const fullList = (
     <Space orientation="vertical" size={16} className={`w-full ${openAccession ? "!hidden" : ""}`}>
+      <CompanyChips
+        options={facets.tickers}
+        selected={tickers}
+        onChange={(value) => setFilter("ticker", value)}
+      />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Space size={8} wrap>
-          <Select<string[]>
-            mode="multiple"
-            allowClear
-            placeholder="All tickers"
-            className="min-w-[200px]"
-            value={tickers}
-            onChange={(value) => setFilter("ticker", value)}
-            options={facets.tickers.map((ticker) => ({ value: ticker, label: ticker }))}
-          />
           <Segmented<MaterialityFilter>
             value={materiality}
-            onChange={(value) => setFilter("materiality", value === "all" ? null : value)}
+            onChange={(value) => setFilter("materiality", value === "high" ? null : value)}
             options={[
-              { value: "all", label: "All" },
               { value: "high", label: "High" },
-              { value: "low", label: "Low" }
+              { value: "low", label: "Low" },
+              { value: "all", label: "All" }
             ]}
           />
           <Select<string[]>
@@ -612,34 +696,45 @@ export function AlertsPage() {
       {filings.error ? (
         <LoadError message={filings.error} onRetry={() => void loadFilings(true)} />
       ) : (
-        <Table<Filing>
-          rowKey="accession_no"
-          onRow={(filing) => ({
-            className: "cursor-pointer",
-            onClick: () => {
-              // Selecting text in a row (to copy a reason, say) is not a request to open it.
-              if (window.getSelection()?.toString()) return;
-              open(filing.accession_no);
+        <div>
+          <Table<Row>
+            rowKey={(row) => (isDay(row) ? `day-${row.day}` : row.accession_no)}
+            onRow={(row) =>
+              isDay(row)
+                ? { className: "sentinel-day-row" }
+                : {
+                    className: "cursor-pointer",
+                    onClick: () => {
+                      // Selecting text in a row (to copy a reason, say) is not a request to open it.
+                      if (window.getSelection()?.toString()) return;
+                      open(row.accession_no);
+                    }
+                  }
             }
-          })}
-          size="small"
-          tableLayout="fixed"
-          columns={columns}
-          dataSource={items}
-          loading={filings.loading && filings.data === null}
-          pagination={{
-            current: page,
-            pageSize: FILINGS_PAGE_SIZE,
-            total,
-            showSizeChanger: false,
-            onChange: (next) => setFilter("page", next > 1 ? String(next) : null)
-          }}
-          locale={{
-            emptyText: (
-              <Muted>{filtered ? "No filings match these filters" : "No filings yet"}</Muted>
-            )
-          }}
-        />
+            size="small"
+            tableLayout="fixed"
+            columns={columns}
+            dataSource={rows}
+            loading={filings.loading && filings.data === null}
+            pagination={false}
+            locale={{
+              emptyText: (
+                <Muted>{filtered ? "No filings match these filters" : "No High filings yet"}</Muted>
+              )
+            }}
+          />
+          {total > FILINGS_PAGE_SIZE && (
+            <Pagination
+              className="!mt-16 flex justify-end"
+              size="small"
+              current={page}
+              pageSize={FILINGS_PAGE_SIZE}
+              total={total}
+              showSizeChanger={false}
+              onChange={(next) => setFilter("page", next > 1 ? String(next) : null)}
+            />
+          )}
+        </div>
       )}
     </Space>
   );
@@ -681,14 +776,23 @@ export function AlertsPage() {
               aria-label="Alerts list"
               className="w-[220px] shrink-0 overflow-y-auto border-0 border-r border-solid border-border-default"
             >
-              {items.map((filing) => (
-                <CompactRow
-                  key={filing.accession_no}
-                  filing={filing}
-                  selected={filing.accession_no === openAccession}
-                  onOpen={() => open(filing.accession_no)}
-                />
-              ))}
+              {rows.map((row) =>
+                isDay(row) ? (
+                  <div
+                    key={`day-${row.day}`}
+                    className="border-0 border-b border-solid border-b-border-default bg-bg-surface px-8 py-4"
+                  >
+                    <DayHeading label={row.label} />
+                  </div>
+                ) : (
+                  <CompactRow
+                    key={row.accession_no}
+                    filing={row}
+                    selected={row.accession_no === openAccession}
+                    onOpen={() => open(row.accession_no)}
+                  />
+                )
+              )}
               {total > 0 && (
                 <div className="px-8 py-8 text-secondary text-text-muted">
                   {`${(page - 1) * FILINGS_PAGE_SIZE + 1}–${(page - 1) * FILINGS_PAGE_SIZE + items.length} of ${total.toLocaleString("en-US")}`}
