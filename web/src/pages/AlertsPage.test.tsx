@@ -11,7 +11,7 @@ import {
   type FilingDetail
 } from "../api/filings";
 import type { TaskDefinition } from "../api/tasks";
-import { activeNavKey } from "../components/TopBar";
+import { activeNavKey, navTarget } from "../components/TopBar";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 
 import { installDomStubs } from "../test/dom";
@@ -212,6 +212,26 @@ describe("filings helpers", () => {
     expect(activeNavKey("/alerts/0001045810-26-000001")).toBe("/");
     expect(activeNavKey("/tasks")).toBe("/tasks");
     expect(activeNavKey("/tasksx")).toBe("");
+  });
+
+  it("goes back to the full list when the Alerts tab is clicked with a filing open", () => {
+    const open = "/alerts/0001045810-26-000001";
+    expect(navTarget("/", open, "?materiality=high")).toEqual({
+      to: "/?materiality=high",
+      replace: true
+    });
+    expect(navTarget("/", open, "")).toEqual({ to: "/", replace: true });
+    expect(navTarget("/", open, "?materiality=high", true)).toBe(-1);
+    expect(navTarget("/", "/", "?materiality=high")).toBeNull();
+    expect(navTarget("/watchlist", "/watchlist/NVDA", "")).toEqual({
+      to: "/watchlist",
+      replace: false
+    });
+    expect(navTarget("/journal", "/journal/new", "?ticker=NVDA")).toEqual({
+      to: "/journal",
+      replace: false
+    });
+    expect(navTarget("/", "/tasks", "")).toEqual({ to: "/", replace: false });
   });
 });
 

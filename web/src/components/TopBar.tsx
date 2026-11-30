@@ -24,6 +24,25 @@ export function activeNavKey(pathname: string): string {
   return match?.key ?? "";
 }
 
+/**
+ * Where a click on a nav tab goes, or null to stay. A tab also works when it is already selected but
+ * a sub-page is open: Alerts closes the reading pane as × and Esc do (a step back when it was opened
+ * from the list, else the list with the same filters, replacing the address so Back doesn't reopen
+ * it), Watchlist leaves a ticker page, Journal leaves Log a decision.
+ */
+export function navTarget(
+  key: string,
+  pathname: string,
+  search: string,
+  fromList = false
+): { to: string; replace: boolean } | -1 | null {
+  if (pathname === key) return null;
+  if (key === "/" && pathname.startsWith("/alerts/")) {
+    return fromList ? -1 : { to: `/${search}`, replace: true };
+  }
+  return { to: key, replace: false };
+}
+
 /** ET | AEDT: which clock the page's times use. Hidden for viewers whose own zone is US Eastern. */
 export function ZoneToggle() {
   const { choice, localZone, setChoice } = useTimeZone();
@@ -57,7 +76,13 @@ export function TopBar({ username }: { username: string }) {
         className="sentinel-nav-tabs flex-1"
         activeKey={active}
         items={NAV_ITEMS}
-        onChange={(key) => navigate(key)}
+        // onTabClick, not onChange: onChange skips a click on the tab that is already selected.
+        onTabClick={(key) => {
+          const fromList = (location.state as { fromList?: boolean } | null)?.fromList;
+          const target = navTarget(key, location.pathname, location.search, fromList);
+          if (target === -1) navigate(-1);
+          else if (target) navigate(target.to, { replace: target.replace });
+        }}
       />
       <ZoneToggle />
       <Dropdown
