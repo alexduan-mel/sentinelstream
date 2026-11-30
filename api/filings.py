@@ -23,10 +23,12 @@ from alerts.base_rate import base_rates_for
 from api.db import DbConn
 from filings.edgar import sec_document_url, sec_index_url
 from filings.form_8k import item_title
+from filings.forms import form4_summary, form_description
 
 router = APIRouter(prefix="/api", tags=["filings"])
 
 FORMS_WITH_8K_ITEMS = frozenset({"8-K", "8-K/A"})
+FORM_4 = frozenset({"4", "4/A"})
 
 
 class FilingItem(BaseModel):
@@ -55,6 +57,11 @@ class Filing(BaseModel):
     # Shares bought in the open market, for a high Form 4.
     purchase_shares: float | None
     slack: SlackDelivery | None
+    # Plain lines saying what the filing is, for a filing without 8-K items: a Form 4's trades and
+    # who filed it, else what the form is for. Empty when there are items or the form is not known.
+    description: list[str]
+    # Loaded as history for every company it is listed under, so never queued for Slack.
+    history: bool
 
 
 class FilingPage(BaseModel):
@@ -65,6 +72,20 @@ class FilingPage(BaseModel):
 class FilingFacets(BaseModel):
     tickers: list[str]
     form_types: list[str]
+
+
+def filing_description(
+    form_type: str, items: list[str], trades: list[list[Any]] | None, owners: str | None, roles: str | None
+) -> list[str]:
+    """What the row says under Item when there are no 8-K items to show."""
+    if items:
+        return []
+    if form_type in FORM_4:
+        summary = form4_summary(trades or [], owners, roles)
+        if summary:
+            return summary
+    description = form_description(form_type)
+    return [description] if description else []
 
 
 def filing_items(form_type: str, numbers: list[str]) -> list[FilingItem]:
@@ -92,13 +113,14 @@ _WHERE = """
 """
 
 
-# One row per filing, shared by the list and the detail. Columns 0-12 make a ``Filing``; 13-16 are
-# the detail's extras.
+# One row per filing, shared by the list and the detail. Columns 0-12 and 17-20 make a ``Filing``;
+# 13-16 are the detail's extras.
 _SELECT = """
     SELECT f.accession_no, f.cik, tickers.symbols, f.form_type, f.items, f.accepted_at, f.filed_date,
            level.materiality, level.reason, purchase.shares,
            d.status, d.delivered_at, COALESCE(d.skip_reason, d.last_error),
-           f.report_date, f.primary_document, f.first_seen_at, d.attempts
+           f.report_date, f.primary_document, f.first_seen_at, d.attempts,
+           level.history, form4.trades, form4.owners, form4.roles
     FROM filings f
     CROSS JOIN LATERAL (
         -- One ticker per linked issuer: an active watchlist symbol first, then any other.
@@ -119,7 +141,8 @@ _SELECT = """
                     WHEN bool_or(l.materiality IS NULL) THEN NULL
                     ELSE 'low' END AS materiality,
                (array_agg(l.materiality_reason
-                          ORDER BY (l.materiality = 'high') DESC NULLS LAST, l.cik))[1] AS reason
+                          ORDER BY (l.materiality = 'high') DESC NULLS LAST, l.cik))[1] AS reason,
+               COALESCE(bool_and(l.is_backfill), FALSE) AS history
         FROM filing_issuers l
         WHERE l.accession_no = f.accession_no
     ) level
@@ -132,6 +155,19 @@ _SELECT = """
         WHERE t.accession_no = f.accession_no AND t.transaction_code = 'P'
           AND t.acquired_disposed IS DISTINCT FROM 'D'
     ) purchase ON f.form_type = '4'
+    LEFT JOIN LATERAL (
+        -- A Form 4's trades by kind (code and direction), largest first, and who filed it.
+        SELECT jsonb_agg(jsonb_build_array(k.code, k.direction, k.shares)
+                         ORDER BY k.shares DESC NULLS LAST, k.code) AS trades,
+               min(k.owners) AS owners, min(k.roles) AS roles
+        FROM (
+            SELECT t.transaction_code AS code, t.acquired_disposed AS direction, SUM(t.shares) AS shares,
+                   min(t.reporting_owners) AS owners, min(t.owner_roles) AS roles
+            FROM form4_transactions t
+            WHERE t.accession_no = f.accession_no
+            GROUP BY 1, 2
+        ) k
+    ) form4 ON f.form_type IN ('4', '4/A')
     LEFT JOIN alert_deliveries d ON d.accession_no = f.accession_no AND d.channel = 'slack'
 """
 
@@ -150,6 +186,8 @@ def _filing(row: tuple[Any, ...]) -> Filing:
         materiality_reason=row[8],
         purchase_shares=None if row[9] is None else float(row[9]),
         slack=None if row[10] is None else SlackDelivery(status=row[10], delivered_at=row[11], detail=row[12]),
+        description=filing_description(row[3], row[4], row[18], row[19], row[20]),
+        history=row[17],
     )
 
 

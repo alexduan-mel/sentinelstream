@@ -69,6 +69,8 @@ const purchase: FilingDetail = {
   materiality_reason: "Open-market purchase by Jassy Andrew R (Director)",
   purchase_shares: 1000,
   slack: { status: "delivered", delivered_at: "2026-11-21T04:34:10Z", detail: null },
+  description: ["Open-market purchase 1,000 sh", "Jassy Andrew R · Director"],
+  history: false,
   report_date: "2026-11-19",
   primary_document: "xslF345X05/form4.xml",
   primary_document_url:

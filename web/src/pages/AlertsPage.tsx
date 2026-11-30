@@ -24,7 +24,6 @@ import {
   itemLabel,
   listFilings,
   pollLine,
-  purchaseLabel,
   SEC_POLL_TASK,
   type Filing,
   type FilingFacets,
@@ -33,7 +32,7 @@ import {
   type Materiality
 } from "../api/filings";
 import { listTasks, type TaskDefinition } from "../api/tasks";
-import { MaterialityTag, Pushed } from "../components/AlertCells";
+import { AlertCell } from "../components/AlertCells";
 import { LoadError } from "../components/LoadError";
 import { PageTitle } from "../components/PageTitle";
 import { EMPTY, Timestamp } from "../components/Timestamp";
@@ -53,16 +52,33 @@ function Muted({ children }: { children: string }) {
   return <Typography.Text type="secondary">{children}</Typography.Text>;
 }
 
-function Items({ filing }: { filing: Filing }) {
-  const labels = filing.items.map((item: FilingItem) => itemLabel(item));
-  const purchase = purchaseLabel(filing);
-  if (purchase) labels.push(purchase);
-  if (labels.length === 0) return null;
+/** 8-K items with their SEC titles; otherwise what the filing is, in plain words, with any line
+ *  after the first (a Form 4's filer) muted. */
+function Description({ filing }: { filing: Filing }) {
+  if (filing.items.length > 0) {
+    return (
+      <>
+        {filing.items.map((item: FilingItem) => {
+          const label = itemLabel(item);
+          return (
+            <div key={label} className="truncate" title={label}>
+              {label}
+            </div>
+          );
+        })}
+      </>
+    );
+  }
+  if (filing.description.length === 0) return <Muted>{EMPTY}</Muted>;
   return (
     <>
-      {labels.map((label) => (
-        <div key={label} className="truncate" title={label}>
-          {label}
+      {filing.description.map((line, index) => (
+        <div
+          key={line}
+          className={`truncate ${index > 0 ? "text-secondary text-text-muted" : ""}`}
+          title={line}
+        >
+          {line}
         </div>
       ))}
     </>
@@ -73,7 +89,7 @@ const filingColumns: TableColumnsType<Filing> = [
   {
     title: "Accepted",
     dataIndex: "accepted_at",
-    width: 180,
+    width: 150,
     render: (value: string) => <Timestamp value={value} clockOnly />
   },
   {
@@ -100,21 +116,15 @@ const filingColumns: TableColumnsType<Filing> = [
     )
   },
   {
-    title: "Item",
-    key: "items",
-    render: (_, filing) => <Items filing={filing} />
+    title: "Description",
+    key: "description",
+    render: (_, filing) => <Description filing={filing} />
   },
   {
-    title: "Materiality",
-    key: "materiality",
-    width: 104,
-    render: (_, filing) => <MaterialityTag filing={filing} />
-  },
-  {
-    title: "Pushed",
-    key: "pushed",
-    width: 180,
-    render: (_, filing) => <Pushed slack={filing.slack} />
+    title: "Materiality · Slack",
+    key: "alert",
+    width: 250,
+    render: (_, filing) => <AlertCell filing={filing} />
   },
   {
     title: "",
