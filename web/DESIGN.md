@@ -54,7 +54,7 @@ Nothing is smaller than 12px.
 
 ## Layout
 
-- **Top bar** (48px, full width, bottom border): the text wordmark "SentinelStream" on the left; nav tabs **Alerts, Watchlist, Journal, Tasks, Glossary**, with a 2px underline on the active tab; on the right, a user menu showing the username, with "Sign out". Left of the user menu, a small ET | AEDT toggle for the time zone (hidden when the browser's own zone is US Eastern). Nothing else goes in the top bar.
+- **Top bar** (48px, full width, bottom border): the text wordmark "SentinelStream" on the left; nav tabs **Alerts, Watchlist, Journal, Tasks, Glossary**, with a 2px underline on the active tab (clicking the selected tab from one of its sub-pages, such as an open alert or a ticker page, returns to the tab's own page); on the right, a user menu showing the username, with "Sign out". Left of the user menu, a small ET | AEDT toggle for the time zone (hidden when the browser's own zone is US Eastern). Nothing else goes in the top bar.
 - **Page**: a title row (title plus a muted count, e.g. "Alerts · 15"), an optional filter row, then content. Pages scroll normally. There are no docked panes, no command palette and no keyboard-shortcut bar.
 - **Times**: stored in UTC. Shown in US Eastern by default (`14:32 ET`), or in the browser's own zone (`14:32 AEDT`; AEST in winter, as Intl follows daylight saving) when the viewer picks it with the ET | AEDT toggle in the top bar. The choice is remembered per browser. Today: the clock time with a muted relative time (`8m ago`). Earlier: `Nov 23 14:32 ET`. Hovering a time shows the same moment in the other zone. Schedules tied to the US market keep ET ("Weekdays 18:30 ET"). The accepted-date filter uses calendar days in the zone shown. Durations: `3.4s`.
 - **States**: every data view has a loading state (Table `loading`), an empty state (one line of muted text, no illustration) and an error state (inline Ant Design `Alert` with a Retry button).
@@ -95,7 +95,7 @@ Opening a filing slides its detail in from the right while the list narrows to a
 
 - **The narrow column:** one row per filing on the page, two lines: "NVDA · 8-K" (with "High" in amber when it is) and the accepted time. The open filing is marked with the accent rule and kept in view. Clicking a row opens it. Under the rows, "1–50 of 4,665". While open, the filter row collapses to one muted line ("Filtered: NVDA · High").
 - **Moving:** ↑ and ↓ (or **‹ Newer** and **Older ›** in the pane's toolbar) open the next filing up or down; past the end of a page they load the next or previous page and open its first or last filing. Arrow keys are left alone while a text field, select or date picker has focus. Moving replaces the address, so Back closes the pane rather than stepping back through each filing.
-- **Closing:** × in the toolbar, Esc, or browser Back. The full table returns as it was, at the same scroll position. A muted "↑ ↓ to move · Esc to close" sits by the toolbar on wide screens.
+- **Closing:** × in the toolbar, Esc, browser Back, or the Alerts tab. The full table returns as it was, at the same scroll position. A muted "↑ ↓ to move · Esc to close" sits by the toolbar on wide screens.
 - The column and the pane scroll separately and fill the window's height. Below 768px wide there is no room for both: the pane takes the screen, with "← Alerts" above it.
 - Details already opened this session are kept in memory, so stepping back to one is instant; Refresh forgets them.
 
