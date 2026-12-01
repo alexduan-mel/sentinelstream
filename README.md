@@ -2,12 +2,12 @@
 
 SentinelStream is a personal research assistant for a long-horizon US stock investor. It watches SEC EDGAR for new filings from the companies on a watchlist and flags the material ones. It explains each filing from the filing itself, with numbers taken from XBRL rather than from a model. It shows what has historically followed similar events, and it keeps a decision ledger measured against QQQ. It is a single-user tool that runs as a small, monitored production system on AWS: every merge to `main` is tested, built and deployed automatically, the infrastructure is defined in Terraform, and no credentials are stored in the repo or in CI. It makes no trades and gives no buy or sell recommendations. The full spec is in [`docs/PRD.md`](docs/PRD.md), and finance and project terms are explained in plain words in the [glossary](docs/glossary.md).
 
-![Alerts page: watchlist filings, newest first, with 8-K items, materiality, Slack delivery and when the poller last ran](docs/screenshots/alerts.png)
+![Alerts page: high filings by default, grouped under day headings, with a chip per company, a plain description of each filing, and its materiality and Slack status in one cell](docs/screenshots/alerts.png)
 
 <details>
 <summary>More screenshots: an alert's detail, Watchlist, Tasks, a run expanded, and Sign in</summary>
 
-![Alert detail: timings from EDGAR acceptance to Slack, the companies the filing is listed under, and its Form 4 transactions](docs/screenshots/alert-detail.png)
+![Alert detail beside a narrowed list: what the filing says and who filed it, its Form 4 transactions, then what followed similar filings; timings and identifiers fold into a Filing record below](docs/screenshots/alert-detail.png)
 
 ![Watchlist: tracked tickers with filer type, CIK, onboarding status and last filing, then the benchmarks](docs/screenshots/watchlist.png)
 
@@ -63,6 +63,7 @@ flowchart LR
 - **Key financials come straight from XBRL** ([ADR 0020](docs/decisions/0020-xbrl-key-financials.md)). Nine line items per quarter and fiscal year, each mapped from whichever tag the company used (Alphabet changed its revenue tag in 2025). A quarter that was not filed on its own is worked out from longer periods, for example Q4 = full year − first nine months, and is never estimated. Every value lists the filed facts it came from, with EDGAR links.
 - **Data providers are treated politely.** SEC requests carry a declared User-Agent and are rate-limited on the client side. Every HTTP call retries with exponential backoff and honours `Retry-After`. A missing credential fails the run with a clear error instead of falling back to placeholder data.
 - **Alerts are decided by plain rules, per company** ([ADR 0007](docs/decisions/0007-filing-issuer-links.md), [ADR 0008](docs/decisions/0008-materiality-rules-v0.md)). A filing is linked to every watchlist company EDGAR lists it under. It is high for a company when it is an 8-K with item 1.01, 2.02, 4.02 or 5.02 from a domestic filer, or a Form 4 open-market purchase of that company's shares, read from the Form 4 XML. Everything else is low and only shown in the UI.
+- **Every filing says what it is, in plain words.** The Alerts list opens on high filings, the ones that are or would be pushed, with low ones a click away. An 8-K shows its items with SEC's titles; a Form 4 shows its trades by kind and who filed it, from the Form 4 XML; every other form gets a short description of what it is for, so a Form 144 reads "Notice of a planned sale of restricted or control shares" rather than a bare number. Opening a filing puts what it says and what followed similar filings first, and folds the timings and identifiers into a record below.
 - **Each high filing reaches Slack once** ([ADR 0009](docs/decisions/0009-slack-notifier.md)). An outbox keyed on accession number and channel deduplicates. History and stale filings are never pushed. Delivery happens in the same 5-minute poll that found the filing, and each alert records how long it took from EDGAR acceptance.
 - **Tickers are onboarded, not hand-seeded** ([ADR 0010](docs/decisions/0010-ticker-onboarding.md)). A symbol is checked with SEC before it is added, so the watchlist only holds real companies. A job then ties it to its SEC issuer, cross-checks it with the price provider, and loads two years of filings, daily prices (from the listing date, since a ticker can be reused) and XBRL facts, moving it from pending to backfilling to ready.
 - **Failures page someone.** Every failed run writes one `task_run_failed` log line, which a CloudWatch alarm turns into an email.
@@ -77,9 +78,9 @@ Other decisions are recorded in [`docs/decisions/`](docs/decisions).
 | **M0** Showcase repo on AWS | Done, Nov 2026 | CI with gitleaks, Terraform for stage 1, auto-deploy to EC2 on merge, scheduler and worker, SEC filings and daily price ingestion, sign-in, the Tasks page, and a read-only Alerts list of stored filings |
 | **M1** Alerts live | Built; waiting on a live 8-K | Materiality rules v0 (8-K items 1.01, 2.02, 4.02, 5.02 and Form 4 open-market purchases), Slack alerts deduplicated by accession number, ticker onboarding with the Watchlist page, materiality and Slack delivery on the Alerts page, an Alert detail page with acceptance-to-Slack timing, and the `task_run_failed` alarm. The last check, a real watchlist 8-K reaching Slack within 10 minutes of EDGAR acceptance, waits for one to be filed |
 | **M2** Evidence harness | Done, Nov 2026 | As-of data access with tests proving lookahead is blocked, event studies with costs, a base rate (with sample size) on every high alert, and the insider-buying study |
-| **M3** Explain | Done | XBRL fundamentals and a year-over-year 10-K diff with citations to filing sections |
+| **M3** Explain | Done, Nov 2026 | XBRL fundamentals and a year-over-year 10-K diff with citations to filing sections |
 | **M4** Journal | Done, Nov 2026 | Decision ledger, and returns against QQQ split into alpha and beta |
-| Docs and polish | 30 Nov – 6 Dec 2026 | README brought up to date; UI and interaction polish |
+| Docs and polish | In progress, 30 Nov – 6 Dec 2026 | README brought up to date; UI and interaction polish. Done so far: the Alerts redesign (high filings by default, company chips, day headings, a plain description on every row, Materiality and Slack in one cell, and the alert detail reordered) |
 | **M5** Events, news and digest | Planned, 7 Dec 2026 – 10 Jan 2027 | One `events` table for filings and news with `known_at`, raw payloads kept in S3, a daily Slack digest, news with cross-source dedupe and versioned rules-based sentiment, and a base rate for large companies |
 | **M6** Ask about this page | Planned, 11 – 17 Jan 2027 | A side panel that answers questions about the page on screen from the same data the page shows, behind sign-in, with its own API key and a daily quota |
 | AWS stage 2 | Optional | RDS, ECS Fargate, S3 and CloudFront |
