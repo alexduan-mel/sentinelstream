@@ -62,12 +62,13 @@ function useSectionInView(sections: GlossarySection[]): string | undefined {
   return current;
 }
 
-/** One term as a dictionary row: name (and what it stands for) on the left, meaning on the right. */
+/** One term as a dictionary row: name (and what it stands for) on the left, meaning on the right;
+ *  on a phone the name sits above the meaning. */
 function TermRow({ term, onFollow }: { term: GlossaryTerm; onFollow: () => void }) {
   return (
     <div
       id={term.id}
-      className="grid scroll-mt-24 grid-cols-[200px_minmax(0,1fr)] gap-x-24 border-0 border-t border-solid border-border-default py-12"
+      className="grid scroll-mt-24 grid-cols-1 gap-x-24 gap-y-4 border-0 border-t border-solid border-border-default py-12 md:grid-cols-[200px_minmax(0,1fr)]"
     >
       <div>
         <Typography.Text strong>{term.term}</Typography.Text>
@@ -131,12 +132,12 @@ export function GlossaryPage() {
           <Inline text={text} />
         </Typography.Paragraph>
       ))}
-      <Space size={12}>
+      <div className="flex items-center gap-12">
         <Input.Search
           aria-label="Search the glossary"
           placeholder="Search, e.g. spread or 8-K"
           allowClear
-          className="!w-[320px]"
+          className="!w-full sm:!w-[320px]"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -145,10 +146,14 @@ export function GlossaryPage() {
             {shown} of {TERM_COUNT} terms
           </Typography.Text>
         )}
-      </Space>
+      </div>
 
-      <div className="flex items-start gap-32">
-        <nav aria-label="Glossary topics" className="sticky top-24 w-[200px] shrink-0">
+      {/* On a phone the topics wrap in a row above the terms instead of a column beside them. */}
+      <div className="flex flex-col items-stretch gap-16 md:flex-row md:items-start md:gap-32">
+        <nav
+          aria-label="Glossary topics"
+          className="flex flex-wrap gap-x-16 gap-y-4 md:sticky md:top-24 md:block md:w-[200px] md:shrink-0"
+        >
           {sections.map((section) => {
             const active = section.id === inView;
             return (
@@ -156,7 +161,7 @@ export function GlossaryPage() {
                 key={section.id}
                 to={`#${section.id}`}
                 aria-current={active ? "location" : undefined}
-                className={`flex justify-between border-0 border-l-2 border-solid py-4 pl-12 pr-8 ${
+                className={`flex justify-between gap-4 border-0 border-solid py-4 md:border-l-2 md:pl-12 md:pr-8 ${
                   active
                     ? "border-semantic-info text-text-primary font-medium"
                     : "border-transparent text-text-secondary"
