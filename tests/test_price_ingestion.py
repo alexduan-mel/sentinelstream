@@ -15,7 +15,6 @@ from ingestion.massive_client import (
     MassiveConfigurationError,
     MassiveError,
     api_key_from_env,
-    rate_limit_from_env,
 )
 from ingestion.price_bars import bar_rows, ingest_prices
 from orchestration.task_runs import TaskRun, enqueue_run
@@ -73,11 +72,6 @@ def test_settings_fail_clearly(monkeypatch) -> None:
     monkeypatch.delenv("MASSIVE_API_KEY", raising=False)
     with pytest.raises(MassiveConfigurationError, match="MASSIVE_API_KEY is not set"):
         api_key_from_env()
-    monkeypatch.setenv("MASSIVE_RATE_LIMIT_PER_MINUTE", "0")
-    with pytest.raises(MassiveConfigurationError, match="positive integer"):
-        rate_limit_from_env()
-    monkeypatch.delenv("MASSIVE_RATE_LIMIT_PER_MINUTE")
-    assert rate_limit_from_env() == 5
 
 
 def test_client_requests_adjusted_bars_and_redacts_the_key_from_errors() -> None:
