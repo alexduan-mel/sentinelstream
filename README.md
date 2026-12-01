@@ -5,11 +5,13 @@ SentinelStream is a personal research assistant for a long-horizon US stock inve
 ![Alerts page: high filings by default, grouped under day headings, with a chip per company, a plain description of each filing, and its materiality and Slack status in one cell](docs/screenshots/alerts.png)
 
 <details>
-<summary>More screenshots: an alert's detail, Watchlist, Tasks, a run expanded, and Sign in</summary>
+<summary>More screenshots: an alert's detail, Watchlist, a ticker page, Tasks, a run expanded, and Sign in</summary>
 
 ![Alert detail beside a narrowed list: what the filing says and who filed it, its Form 4 transactions, then what followed similar filings; timings and identifiers fold into a Filing record below](docs/screenshots/alert-detail.png)
 
 ![Watchlist: tracked tickers with filer type, CIK, onboarding status and last filing, then the benchmarks](docs/screenshots/watchlist.png)
+
+![Ticker page for NVDA: eight quarters of key financials from XBRL, each number linking to its filing, then the risk-factor changes between the last two 10-Ks with Claude's cited summary](docs/screenshots/ticker.png)
 
 ![Tasks page: task definitions and run history](docs/screenshots/tasks.png)
 
@@ -19,7 +21,7 @@ SentinelStream is a personal research assistant for a long-horizon US stock inve
 
 </details>
 
-Screenshots are from the live EC2 deployment at 1440 px, with times in ET (the page can also show the viewer's own time zone).
+Screenshots are from the live EC2 deployment at 1440 px, with times in ET (the page can also show the viewer's own time zone). The Journal is left out on purpose: it holds the owner's own decisions and positions.
 
 ## Architecture
 
