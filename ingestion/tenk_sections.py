@@ -14,7 +14,6 @@ not found is recorded as such and makes the run ``partial`` once, not on every r
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from dataclasses import dataclass
 from datetime import datetime
@@ -24,6 +23,7 @@ from psycopg2.extensions import connection as Connection
 from psycopg2.extras import execute_values
 
 from filings.tenk import SECTIONS, Section, extract_sections
+from ingestion.raw import buffer_raw
 from ingestion.sec_client import SecClient, SecError
 from orchestration.task_runs import RunResult, TaskRun
 
@@ -147,13 +147,14 @@ def extract_10k_sections(run: TaskRun, conn: Connection, *, sec: SecClient | Non
                 meta["errors"].append(f"{tenk.accession_no}: no primary document recorded")
                 continue
             try:
-                raw = client.archive_file(tenk.cik, tenk.accession_no, tenk.primary_document)
+                document = client.archive_file_raw(tenk.cik, tenk.accession_no, tenk.primary_document)
             except (SecError, ValueError) as exc:
                 meta["errors"].append(f"{tenk.accession_no}: {exc}")
                 LOGGER.warning("tenk_fetch_failed accession=%s error=%s", tenk.accession_no, exc)
                 continue
-            sections = extract_sections(decode_document(raw))
-            store_sections(conn, tenk, sections, sha256=hashlib.sha256(raw).hexdigest(), task_run_id=run.id)
+            sections = extract_sections(decode_document(document.body))
+            buffer_raw(conn, document, source="sec", kind="tenk", subject=tenk.accession_no, task_run_id=run.id)
+            store_sections(conn, tenk, sections, sha256=document.sha256, task_run_id=run.id)
             counts = {key.upper(): len(s.paragraphs) if s else 0 for key, s in sections.items()}
             meta["extracted"][tenk.accession_no] = counts
             paragraphs += sum(counts.values())

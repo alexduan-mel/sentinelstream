@@ -42,6 +42,7 @@ from filings.xbrl import XbrlFact, parse_company_facts
 from ingestion.market_calendar import latest_published_session
 from ingestion.massive_client import MassiveClient, MassiveError
 from ingestion.price_bars import bar_rows, upsert_bars
+from ingestion.raw import buffer_raw
 from ingestion.sec_client import SecClient, SecError
 from ingestion.sec_filings import normalise_filing_columns, normalise_recent_filings, upsert_filings
 from ingestion.sec_identity import IdentityError, resolve_issuer
@@ -270,15 +271,26 @@ class _Run:
 
     def xbrl(self, cik: str) -> int:
         try:
-            payload = self.sec.company_facts(cik)
+            payload, raw = self.sec.company_facts_raw(cik)
         except SecError as exc:
             raise _StepError("xbrl", exc) from None
-        if payload is None:
+        if payload is None or raw is None:
             return 0
         facts, invalid = parse_company_facts(payload, filed_since=self.since)
         if invalid:
             LOGGER.warning("xbrl_facts_invalid cik=%s count=%d", cik, invalid)
-        return store_xbrl_facts(self.conn, cik, facts, task_run_id=self.run.id)
+        buffer_raw(
+            self.conn,
+            raw,
+            source="sec",
+            kind="companyfacts",
+            subject=cik,
+            task_run_id=self.run.id,
+            only_if_changed=True,
+        )
+        stored = store_xbrl_facts(self.conn, cik, facts, task_run_id=self.run.id)
+        self.conn.commit()  # the raw copy, when no fact was new
+        return stored
 
 
 def store_xbrl_facts(conn: Connection, cik: str, facts: list[XbrlFact], *, task_run_id: int) -> int:

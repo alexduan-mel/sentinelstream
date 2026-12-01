@@ -5,6 +5,7 @@ All SEC traffic goes to an ``httpx.MockTransport``; no test touches the network.
 
 from __future__ import annotations
 
+import gzip
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -588,3 +589,47 @@ def test_acceptance_times_outside_edgar_hours_are_flagged(connect_app_db) -> Non
     assert result.meta["acceptance_outside_edgar_hours"] == 1
     assert result.meta["issuers"][NVDA_CIK]["new"] == 3  # flagged, not dropped
     assert "future_acceptance" not in result.meta
+
+
+def _raw_items(conn) -> list[tuple[str, str, str, str]]:
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT source, kind, subject, url FROM raw_items ORDER BY id")
+        rows = cursor.fetchall()
+    conn.rollback()
+    return rows
+
+
+def test_the_poll_keeps_submissions_when_they_change_and_every_form4_xml(connect_app_db) -> None:
+    conn = connect_app_db()
+    _watch(conn)
+    fake = FakeSec()
+    first = _run(conn)
+    ingest_sec_filings(first, conn, sec=fake.client())
+
+    assert _raw_items(conn) == [
+        ("sec", "submissions", NVDA_CIK, f"https://data.sec.gov/submissions/CIK{NVDA_CIK}.json"),
+        ("sec", "submissions", NBIS_CIK, f"https://data.sec.gov/submissions/CIK{NBIS_CIK}.json"),
+        (
+            "sec",
+            "form4",
+            "0001045810-26-000099",
+            "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000099/form4.xml",
+        ),
+    ]
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT body, task_run_id FROM raw_items WHERE kind = 'form4'")
+        body, run_id = cursor.fetchone()
+    conn.rollback()
+    assert (
+        gzip.decompress(bytes(body)) == fake.routes["/Archives/edgar/data/1045810/000104581026000099/form4.xml"].content
+    )
+    assert run_id == first.id
+
+    # Unchanged submissions are not kept again; NVDA's new filing changes its record, so it is.
+    ingest_sec_filings(_run(conn), conn, sec=fake.client())
+    assert len(_raw_items(conn)) == 3
+    _list_shared(fake, nbis=False)
+    ingest_sec_filings(_run(conn), conn, sec=fake.client())
+    assert _raw_items(conn)[3:] == [
+        ("sec", "submissions", NVDA_CIK, f"https://data.sec.gov/submissions/CIK{NVDA_CIK}.json")
+    ]

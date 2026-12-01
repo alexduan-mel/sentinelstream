@@ -86,6 +86,13 @@ Summaries of 10-K changes are written by the Claude API ([ADR 0024](../../docs/d
 aws ssm put-parameter --name /sentinelstream/ANTHROPIC_API_KEY --type SecureString --value "sk-ant-..."
 ```
 
+Raw responses are archived hourly to the data bucket ([ADR 0030](../../docs/decisions/0030-raw-payload-layer.md)). Until its name is set, the jobs keep buffering in Postgres and `archive_raw_payloads` fails with a clear error. It is a String, the bucket's name from this stack's output:
+
+```sh
+aws ssm put-parameter --name /sentinelstream/DATA_BUCKET --type String \
+  --value "$(terraform -chdir=infra/terraform/stage1 output -raw data_bucket)"
+```
+
 ## Reaching the host and UI
 
 No inbound ports are open. Use Session Manager:

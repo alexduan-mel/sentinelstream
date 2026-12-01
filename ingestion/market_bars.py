@@ -37,6 +37,7 @@ from psycopg2.extras import execute_values
 
 from ingestion.market_calendar import NEW_YORK, is_trading_day, latest_published_session
 from ingestion.massive_client import MassiveClient, MassiveEntitlementError, MassiveError, MassiveNotPublishedError
+from ingestion.raw import buffer_raw
 from orchestration.task_runs import RunResult, TaskRun
 
 LOGGER = logging.getLogger(__name__)
@@ -194,7 +195,7 @@ def ingest_market_bars(
     try:
         for day in todo:
             try:
-                payload = client.grouped_daily(day)
+                payload, raw = client.grouped_daily_raw(day)
             except MassiveNotPublishedError:
                 # Only if Massive's day ends later than the calendar's: wait, as for an empty day.
                 meta["waiting"].append(day.isoformat())
@@ -210,6 +211,11 @@ def ingest_market_bars(
             rows, invalid = market_bar_rows(payload, day)
             meta["invalid_bars"] += invalid
             request_id = payload.get("request_id")
+            if rows or (target - day).days > SETTLE_DAYS:
+                # Kept with the day it was stored as (ADR 0030); Massive's plan forgets days after two years.
+                buffer_raw(
+                    conn, raw, source="massive", kind="grouped_daily", subject=day.isoformat(), task_run_id=run.id
+                )
             if rows:
                 new, changed = store_day(
                     conn, day, status="loaded", rows=rows, invalid=invalid, request_id=request_id, task_run_id=run.id

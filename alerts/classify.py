@@ -22,6 +22,7 @@ from psycopg2.extras import execute_values
 
 from alerts.materiality import Materiality, classify, needs_form4
 from filings.form_4 import Form4, Form4Error, parse_form4, raw_xml_name
+from ingestion.raw import RawResponse, buffer_raw
 from ingestion.sec_client import SecClient, SecError
 
 LOGGER = logging.getLogger(__name__)
@@ -104,7 +105,17 @@ def _unclassified(conn: Connection) -> list[_Filing]:
     return news + history
 
 
-def _store(conn: Connection, filing: _Filing, results: dict[str, Materiality], form4: Form4 | None) -> None:
+def _store(
+    conn: Connection,
+    filing: _Filing,
+    results: dict[str, Materiality],
+    form4: Form4 | None,
+    raw: RawResponse | None,
+    task_run_id: int | None,
+) -> None:
+    if raw is not None:
+        # The XML as read, kept with what was parsed from it (ADR 0030), readable or not.
+        buffer_raw(conn, raw, source="sec", kind="form4", subject=filing.accession_no, task_run_id=task_run_id)
     with conn.cursor() as cursor:
         if form4 is not None and form4.transactions:
             execute_values(
@@ -149,19 +160,26 @@ def _store(conn: Connection, filing: _Filing, results: dict[str, Materiality], f
     conn.commit()
 
 
-def _fetch_form4(client: SecClient, filing: _Filing) -> Form4:
-    """The parsed Form 4. Raises SecError if it could not be fetched, Form4Error if unreadable."""
+def _fetch_form4(client: SecClient, filing: _Filing) -> RawResponse:
+    """The Form 4's XML. Raises SecError if it could not be fetched, Form4Error if there is none."""
     name = raw_xml_name(filing.primary_document)
     if name is None:
         raise Form4Error(f"primary document {filing.primary_document!r} is not an XML file")
-    return parse_form4(client.archive_file(filing.filing_cik, filing.accession_no, name))
+    return client.archive_file_raw(filing.filing_cik, filing.accession_no, name)
 
 
-def classify_links(conn: Connection, client: SecClient, *, backfill_form4_budget: int | None = None) -> ClassifyStats:
+def classify_links(
+    conn: Connection,
+    client: SecClient,
+    *,
+    backfill_form4_budget: int | None = None,
+    task_run_id: int | None = None,
+) -> ClassifyStats:
     stats = ClassifyStats()
     budget = BACKFILL_FORM4_PER_RUN if backfill_form4_budget is None else backfill_form4_budget
     for filing in _unclassified(conn):
         form4: Form4 | None = None
+        raw: RawResponse | None = None
         unreadable: str | None = None
         if filing.needs_form4:
             if not filing.is_news:
@@ -170,7 +188,8 @@ def classify_links(conn: Connection, client: SecClient, *, backfill_form4_budget
                     continue
                 budget -= 1
             try:
-                form4 = _fetch_form4(client, filing)
+                raw = _fetch_form4(client, filing)
+                form4 = parse_form4(raw.body)
                 stats.form4_fetched += 1
             except SecError as exc:
                 stats.errors.append(f"Form 4 {filing.accession_no}: {exc}")
@@ -189,7 +208,7 @@ def classify_links(conn: Connection, client: SecClient, *, backfill_form4_budget
                 results[link.cik] = Materiality("low", f"Form 4 XML unreadable: {unreadable}")
             else:
                 results[link.cik] = classify(filing.form_type, filing.items, link.filer_type, link.cik, form4)
-        _store(conn, filing, results, form4)
+        _store(conn, filing, results, form4, raw, task_run_id)
 
         stats.classified += len(results)
         for cik, result in results.items():

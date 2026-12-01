@@ -15,6 +15,9 @@ x-app: &app
   env_file:
     - path: /run/sentinelstream/app.env
       required: true
+  # For boto3 (the raw archive's S3 client); credentials come from the instance role.
+  environment:
+    AWS_REGION: ${AWS_REGION:?set by deploy.sh}
   logging: *cloudwatch-logs
 
 services:

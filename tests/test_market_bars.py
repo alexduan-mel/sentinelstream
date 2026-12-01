@@ -353,3 +353,20 @@ def test_market_bars_are_read_point_in_time_by_exact_symbol(connect_app_db) -> N
     reader = AsOf(conn, NOW + timedelta(days=1))
     assert len(reader.market_bars("SCHWpD", start=date(2026, 11, 2))) == len(trading_days(date(2026, 11, 2), TARGET))
     assert reader.market_bars("SCHWPD") == []
+
+
+def test_each_stored_day_is_kept_as_received_without_the_api_key(connect_app_db) -> None:
+    conn = connect_app_db()
+    fake = FakeMassive()
+    mourning = date(2025, 1, 9)
+    fake.unpublished = {mourning, TARGET}  # an old empty day is stored; the latest is waited for
+    with fake.client() as client:
+        ingest_market_bars(_run(conn, max_days=1000), conn, massive=client, now=NOW)
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT source, kind, subject, url FROM raw_items ORDER BY subject")
+        rows = cursor.fetchall()
+    conn.rollback()
+    assert [row[2] for row in rows] == sorted(d.isoformat() for d in ALL_DAYS if d != TARGET)
+    assert rows[0][:2] == ("massive", "grouped_daily")
+    assert rows[0][3] == f"https://api.massive.com/v2/aggs/grouped/locale/us/market/stocks/{rows[0][2]}?adjusted=false"
+    assert not any("apiKey" in row[3] for row in rows)

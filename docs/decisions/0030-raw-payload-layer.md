@@ -68,6 +68,8 @@ The date and hour are UTC, from `fetched_at`. `part` counts up: a row committed 
 
 **Settings.** The bucket's name reaches the app as `DATA_BUCKET` (a String in Parameter Store, from Terraform's `data_bucket` output), and `boto3` is the new dependency. Without `DATA_BUCKET`, `archive_raw_payloads` fails with a clear configuration error (ground rule 5). The jobs that buffer keep working, since the buffer never needs S3.
 
+**As built (1 Dec 2026).** Submissions are kept by the 5-minute poll, which covers onboarding's first read of the same record within minutes; the older submissions pages onboarding reads for a long history are not kept. A Form 4 whose XML is fetched but can't be parsed is still kept, since that is when the copy is most useful. Massive's URL is stored without the API key. An object that already holds items that aren't pending (say, after a database restore) is left alone: the pending rows go into the next part and the run ends failed, so the alarm fires but the buffer still drains.
+
 ## Consequences
 
 - **Small and cheap.** About 0.5 MB a trading day of gzipped grouped bars; company facts and submissions only when a company files; Form 4s and 10-Ks a few a day; a year of watchlist news in the tens of MB. Under 1 GB a year in S3 Standard: cents a month, and a few hundred PUTs a day.
