@@ -26,7 +26,7 @@ CREATE TABLE events (
   first_seen_at   TIMESTAMPTZ NOT NULL,   -- when SentinelStream first stored it
   known_at        TIMESTAMPTZ NOT NULL,   -- when it became public, for point-in-time reads (ground rule 2)
   is_backfill     BOOLEAN NOT NULL,       -- loaded as history: never pushed, never in the digest
-  task_run_id     BIGINT REFERENCES task_runs (id),
+  task_run_id     BIGINT REFERENCES task_runs (id) ON DELETE SET NULL, -- as in filing_issuers
   created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (source, payload_ref, ticker)
 );
@@ -54,7 +54,7 @@ The SEC poll writes the `filing_issuers` link and its event **in the same transa
 
 **The Alerts list reads `events`.** `GET /api/filings` keeps its response shape, and picks the page from `events` instead of `filings`:
 
-- the page is the newest items by `known_at`, grouped by `(source, payload_ref)`;
+- the page is the newest items by `known_at`, grouped by `(source, payload_ref)`; ties in `known_at` go to the item's first event id, which follows `filings.id` because the migration and the poll add events in filing order, so filings accepted in the same second keep their order;
 - the ticker filter becomes `events.ticker = ANY(...)`;
 - the materiality, description, Slack and history columns are joined per source, as today;
 - in week 2 the endpoint gains a source filter, and the list defaults to SEC filings and press releases.

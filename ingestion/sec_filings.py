@@ -7,7 +7,8 @@ equity that ticker onboarding (``ingestion.onboarding``) has tied to an SEC issu
 1. Fetches each issuer's submissions record once (share classes share a CIK) and upserts the recent
    filings by accession number, so reruns only add what is new. Each filing is also linked to every
    watchlist issuer whose submissions list it (``filing_issuers``, ADR 0007): a filing can name
-   several issuers, and the alert belongs to each of them.
+   several issuers, and the alert belongs to each of them. Each link's event (``events``, ADR 0029)
+   is written in the same transaction.
 2. Classifies each new link high or low with the materiality rules (``alerts``, ADR 0008), fetching
    a Form 4's XML when the rule needs it.
 3. Pushes each new high filing to Slack, once per accession number (``alerts.deliver``, ADR 0009).
@@ -32,6 +33,7 @@ from alerts import slack
 from alerts.classify import classify_links
 from alerts.deliver import deliver_alerts
 from alerts.notifier import Notifier
+from ingestion.events import record_sec_events
 from ingestion.market_calendar import NEW_YORK
 from ingestion.sec_client import SecClient, SecError
 from orchestration.task_runs import RunResult, TaskRun
@@ -210,6 +212,9 @@ def upsert_filings(
             template="(%s, %s, %s::boolean, %s::bigint)",
             fetch=True,
         )
+        # Each link's event goes in with it (ADR 0029). Every listed link is passed, not only new
+        # ones, so a link that somehow lacks its event gets it on the next poll.
+        record_sec_events(cursor, [(r.accession_no, r.cik) for r in records])
     conn.commit()
     return len(inserted), len(linked)
 

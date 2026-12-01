@@ -179,6 +179,61 @@ def test_004_links_each_stored_filing_to_its_issuer(connect_test_db, migrations_
     ]
 
 
+def test_026_indexes_each_filing_link_as_an_event(connect_test_db, migrations_dir: Path) -> None:
+    conn = connect_test_db()
+    for migration in discover_migrations(DEFAULT_DIRECTORY):
+        if 1 < migration.sequence < 26:
+            shutil.copy(migration.path, migrations_dir)
+    run_migrations(conn, migrations_dir)
+    nvda, other = "0001045810", "0000000001"
+    with conn.cursor() as cursor:
+        cursor.execute("SET search_path = sentinel_stream")
+        # NVDA's CIK also has an inactive symbol, which must not displace the watchlist ticker.
+        cursor.execute("UPDATE instruments SET cik = %s WHERE symbol = 'NVDA'", (nvda,))
+        cursor.execute(
+            "INSERT INTO instruments (symbol, asset_type, role, cik, active) "
+            "VALUES ('AAAA', 'equity', 'watchlist', %s, FALSE)",
+            (nvda,),
+        )
+        # Stored in this order, so filings.id runs 000003, 000001, 000002; 000001 and 000003 share a second.
+        for accession, cik, accepted in (
+            ("0001045810-26-000003", nvda, "2026-11-20 21:05:00+00"),
+            ("0001045810-26-000001", nvda, "2026-11-20 21:05:00+00"),
+            ("0000000001-26-000002", other, "2026-11-21 13:00:00+00"),
+        ):
+            cursor.execute(
+                "INSERT INTO filings (accession_no, cik, form_type, filed_date, accepted_at, known_at) "
+                "VALUES (%s, %s, '8-K', '2026-11-20', %s, %s)",
+                (accession, cik, accepted, accepted),
+            )
+        cursor.execute("""
+            INSERT INTO filing_issuers (accession_no, cik, is_backfill, first_seen_at)
+            VALUES ('0001045810-26-000003', '0001045810', FALSE, '2026-11-20 21:06:00+00'),
+                   ('0001045810-26-000001', '0001045810', TRUE, '2026-11-25 00:00:00+00'),
+                   ('0000000001-26-000002', '0000000001', FALSE, '2026-11-21 13:01:00+00')
+            """)
+    conn.commit()
+
+    shutil.copy(DEFAULT_DIRECTORY / "026_events.sql", migrations_dir)
+    assert run_migrations(conn, migrations_dir) == ["026_events.sql"]
+
+    with conn.cursor() as cursor:
+        cursor.execute("""
+            SELECT payload_ref, ticker,
+                   (source, event_type, link_confidence) = ('sec', 'sec_filing', 1.00) AND published_at = known_at,
+                   to_char(known_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI'),
+                   to_char(first_seen_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI'), is_backfill
+            FROM sentinel_stream.events ORDER BY id
+            """)
+        rows = cursor.fetchall()
+    conn.rollback()
+    # In filing order; the link whose CIK has no instrument gets no event.
+    assert rows == [
+        ("0001045810-26-000003", "NVDA", True, "11-20 21:05", "11-20 21:06", False),
+        ("0001045810-26-000001", "NVDA", True, "11-20 21:05", "11-25 00:00", True),
+    ]
+
+
 def test_005_schedules_daily_price_bars(connect_test_db, migrations_dir: Path) -> None:
     conn = connect_test_db()
     run_migrations(conn, migrations_dir)

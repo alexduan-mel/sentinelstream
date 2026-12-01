@@ -1,7 +1,8 @@
 """Read-only list of SEC filings for the Alerts page, with materiality and Slack delivery.
 
-Every stored filing is listed, newest first. A filing is shown under every watchlist issuer whose EDGAR
-submissions list it (``filing_issuers``, ADR 0007), with one ticker per issuer.
+The list reads the ``events`` index (ADR 0029): a page is the newest items by ``known_at``, one line
+per filing however many watchlist tickers it has an event for. A filing is shown under every watchlist
+issuer whose EDGAR submissions list it (``filing_issuers``, ADR 0007), with one ticker per issuer.
 
 Materiality is decided per link (ADR 0008); a filing is high if any of its links is high, low once
 every link is classified and none is, and unclassified (null) until then. Its Slack delivery is the
@@ -24,6 +25,7 @@ from api.db import DbConn
 from filings.edgar import sec_document_url, sec_index_url
 from filings.form_8k import item_title
 from filings.forms import form4_summary, form_description
+from ingestion.events import SEC_SOURCE
 
 router = APIRouter(prefix="/api", tags=["filings"])
 
@@ -94,11 +96,15 @@ def filing_items(form_type: str, numbers: list[str]) -> list[FilingItem]:
     return [FilingItem(number=number, title=item_title(number) if titled else None) for number in numbers]
 
 
-# Filters shared by the count and the page. Dates are calendar days in ``tz``, the zone the UI shows.
-_WHERE = """
-    WHERE (cardinality(%(tickers)s::text[]) = 0 OR f.accession_no IN (
-              SELECT l.accession_no FROM filing_issuers l JOIN instruments i ON i.cik = l.cik
-              WHERE i.symbol = ANY(%(tickers)s::text[])))
+# The filtered items, one row per filing, shared by the count and the page: picked from ``events``
+# (ADR 0029) and grouped back into one row per item. The ticker filter matches any of the item's
+# events, so the group keeps all of them. Dates are calendar days in ``tz``, the zone the UI shows.
+# ``first_id`` breaks ties in acceptance time: event ids follow filings.id (migration 026).
+_ITEMS = f"""
+    SELECT e.payload_ref AS accession_no, max(e.known_at) AS known_at, min(e.id) AS first_id
+    FROM events e
+    JOIN filings f ON f.accession_no = e.payload_ref
+    WHERE e.source = '{SEC_SOURCE}'
       AND (cardinality(%(form_types)s::text[]) = 0 OR f.form_type = ANY(%(form_types)s::text[]))
       AND (%(accepted_from)s::date IS NULL
            OR f.accepted_at >= %(accepted_from)s::date::timestamp AT TIME ZONE %(zone)s)
@@ -110,6 +116,8 @@ _WHERE = """
            OR (%(materiality)s = 'low' AND NOT EXISTS (
                   SELECT 1 FROM filing_issuers l
                   WHERE l.accession_no = f.accession_no AND (l.materiality = 'high' OR l.materiality IS NULL))))
+    GROUP BY e.payload_ref
+    HAVING cardinality(%(tickers)s::text[]) = 0 OR bool_or(e.ticker = ANY(%(tickers)s::text[]))
 """
 
 
@@ -222,20 +230,20 @@ def list_filings(
         "offset": offset,
     }
     with conn.cursor() as cursor:
-        cursor.execute(f"SELECT COUNT(*) FROM filings f {_WHERE}", params)
+        cursor.execute(f"SELECT COUNT(*) FROM ({_ITEMS}) items", params)
         total = int(cursor.fetchone()[0])
         # Pick the page's filings first, then work out tickers, materiality and delivery for those
         # only: joined the other way round, Postgres did that work for every filing before sorting
         # (180 ms for 4,665 filings; 3 ms this way).
         cursor.execute(
             f"""
+            WITH page AS MATERIALIZED (
+                {_ITEMS}
+                ORDER BY known_at DESC, first_id DESC
+                LIMIT %(limit)s OFFSET %(offset)s)
             {_SELECT}
-            WHERE f.id = ANY(ARRAY(
-                SELECT f.id FROM filings f
-                {_WHERE}
-                ORDER BY f.accepted_at DESC, f.id DESC
-                LIMIT %(limit)s OFFSET %(offset)s))
-            ORDER BY f.accepted_at DESC, f.id DESC
+            JOIN page p ON p.accession_no = f.accession_no
+            ORDER BY p.known_at DESC, p.first_id DESC
             """,
             params,
         )
