@@ -61,6 +61,10 @@ CROSS JOIN LATERAL (
 ) ticker
 ORDER BY f.id, l.cik;
 
+-- Statistics now, so the Alerts list is planned well from the first request
+-- rather than after autovacuum gets to the new table.
+ANALYZE events;
+
 COMMENT ON TABLE events IS
   'Watchlist events from every source, one row per item and ticker (ADR 0029). An index: details stay in the source table named by source and payload_ref.';
 

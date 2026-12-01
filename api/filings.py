@@ -96,28 +96,46 @@ def filing_items(form_type: str, numbers: list[str]) -> list[FilingItem]:
     return [FilingItem(number=number, title=item_title(number) if titled else None) for number in numbers]
 
 
-# The filtered items, one row per filing, shared by the count and the page: picked from ``events``
-# (ADR 0029) and grouped back into one row per item. The ticker filter matches any of the item's
-# events, so the group keeps all of them. Dates are calendar days in ``tz``, the zone the UI shows.
-# ``first_id`` breaks ties in acceptance time: event ids follow filings.id (migration 026).
-_ITEMS = f"""
-    SELECT e.payload_ref AS accession_no, max(e.known_at) AS known_at, min(e.id) AS first_id
+# Filters for the filtered items, each used only when set: written as "param IS NULL OR ...", they
+# kept Postgres from planning for the filters actually in use (40 ms for High instead of 2 ms).
+# Dates are calendar days in ``tz``, the zone the UI shows.
+_FILTERS = {
+    # Any of the item's events, so a filing linked to AMZN and NVDA matches either.
+    "tickers": """EXISTS (
+        SELECT 1 FROM events t
+        WHERE t.source = e.source AND t.payload_ref = e.payload_ref AND t.ticker = ANY(%(tickers)s::text[]))""",
+    "form_types": "f.form_type = ANY(%(form_types)s::text[])",
+    "accepted_from": "f.accepted_at >= %(accepted_from)s::date::timestamp AT TIME ZONE %(zone)s",
+    "accepted_to": "f.accepted_at < (%(accepted_to)s::date + 1)::timestamp AT TIME ZONE %(zone)s",
+}
+_MATERIALITY = {
+    # High if any link is high; low once every link is classified and none is high.
+    "high": "f.accession_no IN (SELECT l.accession_no FROM filing_issuers l WHERE l.materiality = 'high')",
+    "low": """NOT EXISTS (
+        SELECT 1 FROM filing_issuers l
+        WHERE l.accession_no = f.accession_no AND (l.materiality = 'high' OR l.materiality IS NULL))""",
+}
+
+
+def _items(params: dict[str, Any]) -> str:
+    """The filtered items, one row per filing, for the count and the page, read from ``events``
+    (ADR 0029). Each item is its first event, so the page walks the ``known_at`` index and stops after
+    one page. ``first_id`` breaks ties in acceptance time: event ids follow filings.id (migration 026).
+    """
+    where = [
+        f"e.source = '{SEC_SOURCE}'",
+        "NOT EXISTS (SELECT 1 FROM events x WHERE x.source = e.source AND x.payload_ref = e.payload_ref "
+        "AND x.id < e.id)",
+        *(clause for name, clause in _FILTERS.items() if params[name]),
+    ]
+    if params["materiality"]:
+        where.append(_MATERIALITY[params["materiality"]])
+    conditions = "\n      AND ".join(where)
+    return f"""
+    SELECT e.payload_ref AS accession_no, e.known_at, e.id AS first_id
     FROM events e
     JOIN filings f ON f.accession_no = e.payload_ref
-    WHERE e.source = '{SEC_SOURCE}'
-      AND (cardinality(%(form_types)s::text[]) = 0 OR f.form_type = ANY(%(form_types)s::text[]))
-      AND (%(accepted_from)s::date IS NULL
-           OR f.accepted_at >= %(accepted_from)s::date::timestamp AT TIME ZONE %(zone)s)
-      AND (%(accepted_to)s::date IS NULL
-           OR f.accepted_at < (%(accepted_to)s::date + 1)::timestamp AT TIME ZONE %(zone)s)
-      AND (%(materiality)s::text IS NULL
-           OR (%(materiality)s = 'high' AND EXISTS (
-                  SELECT 1 FROM filing_issuers l WHERE l.accession_no = f.accession_no AND l.materiality = 'high'))
-           OR (%(materiality)s = 'low' AND NOT EXISTS (
-                  SELECT 1 FROM filing_issuers l
-                  WHERE l.accession_no = f.accession_no AND (l.materiality = 'high' OR l.materiality IS NULL))))
-    GROUP BY e.payload_ref
-    HAVING cardinality(%(tickers)s::text[]) = 0 OR bool_or(e.ticker = ANY(%(tickers)s::text[]))
+    WHERE {conditions}
 """
 
 
@@ -230,7 +248,8 @@ def list_filings(
         "offset": offset,
     }
     with conn.cursor() as cursor:
-        cursor.execute(f"SELECT COUNT(*) FROM ({_ITEMS}) items", params)
+        items = _items(params)
+        cursor.execute(f"SELECT COUNT(*) FROM ({items}) items", params)
         total = int(cursor.fetchone()[0])
         # Pick the page's filings first, then work out tickers, materiality and delivery for those
         # only: joined the other way round, Postgres did that work for every filing before sorting
@@ -238,7 +257,7 @@ def list_filings(
         cursor.execute(
             f"""
             WITH page AS MATERIALIZED (
-                {_ITEMS}
+                {items}
                 ORDER BY known_at DESC, first_id DESC
                 LIMIT %(limit)s OFFSET %(offset)s)
             {_SELECT}
