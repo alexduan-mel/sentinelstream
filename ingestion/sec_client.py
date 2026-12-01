@@ -14,6 +14,7 @@ every client in the process, so the limit holds however many clients a worker cr
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from typing import Any
@@ -21,6 +22,7 @@ from typing import Any
 import httpx
 
 from ingestion.http import RETRY_STATUSES, Pacer, send_with_retries
+from ingestion.raw import RawResponse
 
 TICKER_MAP_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik}.json"
@@ -102,11 +104,18 @@ class SecClient:
         self._http.close()
 
     def get_json(self, url: str) -> Any:
-        response = self._get(url)
+        return self._json(self._get_raw(url))
+
+    def _get_raw(self, url: str) -> RawResponse:
+        """The response body as received, for jobs that keep it (ADR 0030)."""
+        return RawResponse.from_httpx(self._get(url))
+
+    @staticmethod
+    def _json(raw: RawResponse) -> Any:
         try:
-            return response.json()
+            return json.loads(raw.body)
         except ValueError as exc:
-            raise SecError(f"SEC response for {url} is not JSON") from exc
+            raise SecError(f"SEC response for {raw.url} is not JSON") from exc
 
     def _get(self, url: str, *, max_bytes: int = MAX_RESPONSE_BYTES) -> httpx.Response:
         response = send_with_retries(
@@ -127,6 +136,10 @@ class SecClient:
 
     def archive_file(self, cik: str, accession_no: str, name: str) -> bytes:
         """One file from a filing's EDGAR Archives folder, for example a Form 4's ownership XML."""
+        return self.archive_file_raw(cik, accession_no, name).body
+
+    def archive_file_raw(self, cik: str, accession_no: str, name: str) -> RawResponse:
+        """:meth:`archive_file`, with where and when it was fetched."""
         if not _CIK.match(cik):
             raise ValueError(f"CIK must be 10 digits, got {cik!r}")
         if not _ACCESSION.match(accession_no):
@@ -134,7 +147,7 @@ class SecClient:
         if not _ARCHIVE_NAME.match(name) or ".." in name:
             raise ValueError(f"not a plain file name: {name!r}")
         url = ARCHIVE_URL.format(cik=int(cik), folder=accession_no.replace("-", ""), name=name)
-        return self._get(url).content
+        return self._get_raw(url)
 
     def full_index(self, year: int, quarter: int) -> str:
         """EDGAR's full index of one quarter's filings by form type (``form.idx``, about 50 MB).
@@ -174,12 +187,17 @@ class SecClient:
 
     def submissions(self, cik: str) -> dict[str, Any]:
         """The issuer's submissions record: identity plus its most recent filings (up to ~1,000)."""
+        return self.submissions_raw(cik)[0]
+
+    def submissions_raw(self, cik: str) -> tuple[dict[str, Any], RawResponse]:
+        """:meth:`submissions`, with the response as received."""
         if not _CIK.match(cik):
             raise ValueError(f"CIK must be 10 digits, got {cik!r}")
-        payload = self.get_json(SUBMISSIONS_URL.format(cik=cik))
+        raw = self._get_raw(SUBMISSIONS_URL.format(cik=cik))
+        payload = self._json(raw)
         if not isinstance(payload, dict):
             raise SecError(f"SEC submissions for CIK {cik} has an unexpected shape")
-        return payload
+        return payload, raw
 
     def submissions_page(self, name: str) -> dict[str, Any]:
         """An older page of an issuer's filings, named in ``filings.files`` of its submissions record.
@@ -195,13 +213,18 @@ class SecClient:
 
     def company_facts(self, cik: str) -> dict[str, Any] | None:
         """Every XBRL fact the issuer has filed, by taxonomy and concept; None if it has filed none."""
+        return self.company_facts_raw(cik)[0]
+
+    def company_facts_raw(self, cik: str) -> tuple[dict[str, Any] | None, RawResponse | None]:
+        """:meth:`company_facts`, with the response as received (None with the payload)."""
         if not _CIK.match(cik):
             raise ValueError(f"CIK must be 10 digits, got {cik!r}")
         url = COMPANY_FACTS_URL.format(cik=cik)
         try:
-            payload = self.get_json(url)
+            raw = self._get_raw(url)
         except SecNotFoundError:
-            return None  # a company that has not filed XBRL yet, such as a recent IPO
+            return None, None  # a company that has not filed XBRL yet, such as a recent IPO
+        payload = self._json(raw)
         if not isinstance(payload, dict):
             raise SecError(f"SEC company facts for CIK {cik} have an unexpected shape")
-        return payload
+        return payload, raw

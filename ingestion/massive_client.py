@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 
 from ingestion.http import Pacer, send_with_retries
+from ingestion.raw import RawResponse
 
 BASE_URL = "https://api.massive.com"
 DEFAULT_RATE_LIMIT_PER_MINUTE = 5
@@ -133,9 +134,14 @@ class MassiveClient:
         return payload
 
     def grouped_daily(self, day: date) -> dict[str, Any]:
+        """As-traded daily bars for every US stock on ``day``; see :meth:`grouped_daily_raw`."""
+        return self.grouped_daily_raw(day)[0]
+
+    def grouped_daily_raw(self, day: date) -> tuple[dict[str, Any], RawResponse]:
         """As-traded (not split-adjusted) daily bars for every US stock on ``day``.
 
-        Returns the provider payload; ``results`` holds one aggregate per symbol (``T``), empty when
+        Returns the provider payload, and the response as received (ADR 0030) under a URL without
+        the API key. In the payload, ``results`` holds one aggregate per symbol (``T``), empty when
         there was no session or Massive has not published it yet. A day before the plan's history
         raises :class:`MassiveEntitlementError`; a day not over yet in New York raises
         :class:`MassiveNotPublishedError`.
@@ -175,7 +181,7 @@ class MassiveClient:
         if payload.get("adjusted") is True:
             raise MassiveError(f"Massive returned split-adjusted bars for {what}; as-traded bars were asked for")
         payload["results"] = results
-        return payload
+        return payload, RawResponse.from_httpx(response, url=f"{BASE_URL}{path}?adjusted=false")
 
     def splits(self, date_from: date, date_to: date) -> list[dict[str, Any]]:
         """Every split with an execution date in ``date_from``..``date_to`` inclusive, in one page.

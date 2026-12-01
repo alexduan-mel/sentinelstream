@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 from datetime import UTC, datetime
 
@@ -144,3 +145,21 @@ def test_only_ready_watchlist_issuers_and_named_tickers(connect_app_db) -> None:
     conn.commit()
     assert _extract(conn, sec).meta == {"message": "nothing_due"}
     assert sec.paths() == []
+
+
+def test_each_10k_document_read_is_kept_as_received(connect_app_db) -> None:
+    conn = connect_app_db()
+    sec = _onboarded(conn)
+
+    _extract(conn, sec)
+
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT subject, url, sha256, body FROM raw_items WHERE kind = 'tenk' ORDER BY subject")
+        rows = cursor.fetchall()
+    conn.rollback()
+    assert [row[0] for row in rows] == [TEN_K_2025, TEN_K_2026]
+    cp1252 = sec.routes[_doc_path(TEN_K_2025, "nvda-20250126.htm")].content
+    assert gzip.decompress(bytes(rows[0][3])) == cp1252  # bytes as received, not re-encoded
+    assert rows[0][1] == "https://www.sec.gov" + _doc_path(TEN_K_2025, "nvda-20250126.htm")
+    # The sections cite the same hash as the kept copy.
+    assert {row[2] for row in rows} == {section[8] for section in _sections(conn)}

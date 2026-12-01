@@ -33,6 +33,7 @@ from psycopg2.extensions import connection as Connection
 
 from filings.xbrl import parse_company_facts
 from ingestion.onboarding import store_xbrl_facts
+from ingestion.raw import buffer_raw
 from ingestion.sec_client import SecClient, SecError
 from orchestration.task_runs import RunResult, TaskRun
 
@@ -114,7 +115,7 @@ def refresh_xbrl_facts(
     try:
         for cik, filings in by_cik.items():
             try:
-                payload = client.company_facts(cik)
+                payload, raw = client.company_facts_raw(cik)
             except SecError as exc:
                 failed_ciks += 1
                 meta["errors"].append(f"{cik}: {exc}")
@@ -124,7 +125,12 @@ def refresh_xbrl_facts(
             if invalid:
                 LOGGER.warning("xbrl_facts_invalid cik=%s count=%d", cik, invalid)
             fetched += len(facts)
+            if raw is not None:
+                buffer_raw(
+                    conn, raw, source="sec", kind="companyfacts", subject=cik, task_run_id=run.id, only_if_changed=True
+                )
             inserted += store_xbrl_facts(conn, cik, facts, task_run_id=run.id)
+            conn.commit()  # the raw copy, when no fact was new
 
             stored = _stored_accessions(conn, cik, [f.accession_no for f in filings])
             for filing in filings:

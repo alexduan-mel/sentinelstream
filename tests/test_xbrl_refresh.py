@@ -105,3 +105,20 @@ def test_only_ready_watchlist_issuers_and_named_tickers_are_refreshed(connect_ap
     conn.commit()
     assert _refresh(conn, sec).meta == {"message": "nothing_due"}
     assert sec.paths() == []
+
+
+def _kept_facts(conn) -> int:
+    return _count(conn, "SELECT COUNT(*) FROM raw_items WHERE source = 'sec' AND kind = 'companyfacts'")
+
+
+def test_company_facts_are_kept_only_when_they_change(connect_app_db) -> None:
+    conn = connect_app_db()
+    sec = _onboarded_before_the_ten_q(conn)
+    assert _kept_facts(conn) == 1  # onboarding's copy
+
+    _refresh(conn, sec, now=TEN_Q_ACCEPTED + timedelta(hours=1))  # the 10-Q not in it yet: same content
+    assert _kept_facts(conn) == 1
+
+    sec.routes[FACTS_PATH] = NVDA_FACTS
+    _refresh(conn, sec, now=TEN_Q_ACCEPTED + timedelta(hours=2))
+    assert _kept_facts(conn) == 2

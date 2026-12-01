@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from psycopg2.extensions import connection as Connection
@@ -35,6 +35,7 @@ from alerts.deliver import deliver_alerts
 from alerts.notifier import Notifier
 from ingestion.events import record_sec_events
 from ingestion.market_calendar import NEW_YORK
+from ingestion.raw import buffer_raw
 from ingestion.sec_client import SecClient, SecError
 from orchestration.task_runs import RunResult, TaskRun
 
@@ -250,8 +251,8 @@ def ingest_sec_filings(
         for cik, symbols in sorted(ciks.items()):
             attempted += 1
             try:
-                submissions = client.submissions(cik)
-                fetched_at = datetime.now(UTC)
+                submissions, raw = client.submissions_raw(cik)
+                fetched_at = raw.fetched_at
                 records, invalid = normalise_recent_filings(cik, submissions)
             except SecError as exc:
                 failed += 1
@@ -268,6 +269,10 @@ def ingest_sec_filings(
                 off_hours += len(late_night)
                 LOGGER.warning("sec_acceptance_outside_edgar_hours cik=%s count=%d", cik, len(late_night))
             is_backfill = run.run_mode == "backfill" or not _has_filings(conn, cik)
+            # Kept when it changed (ADR 0030), committed with the filings parsed from it.
+            buffer_raw(
+                conn, raw, source="sec", kind="submissions", subject=cik, task_run_id=run.id, only_if_changed=True
+            )
             new, linked = upsert_filings(conn, records, is_backfill=is_backfill, task_run_id=run.id)
             fetched += len(records)
             inserted += new
@@ -281,7 +286,7 @@ def ingest_sec_filings(
             }
 
         # 2. Materiality for every link not yet classified (ADR 0008).
-        stats = classify_links(conn, client)
+        stats = classify_links(conn, client, task_run_id=run.id)
         meta["materiality"] = stats.as_meta()
         if stats.errors:
             meta["materiality"]["errors"] = stats.errors[:10]
