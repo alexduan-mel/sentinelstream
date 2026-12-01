@@ -132,6 +132,7 @@ The text of `docs/glossary.md`, the one source for both GitHub and the app: plai
 - **Search** above both columns narrows them to terms whose name, expansion, meaning or example contains every word typed, and says "3 of 62 terms". Following a See also link clears the search, so the term it names is there.
 - Each term and topic has an anchor (`/glossary#cik`, `/glossary#research`), so other pages can link to it.
 - The file may only use the Markdown the page renders: headings, paragraphs, bold and code. Under a term, paragraphs starting `**Short for:**`, `**Example:**` and `**See also:**` (names separated by semicolons) become those fields. A test fails on anything else, or on a See also that names no term.
+- **On a phone** (below 768px) it is one column: the topics wrap in a row of links above the terms, each term sits above its meaning, and the search box is full width.
 - No cards, category labels, telemetry or keyboard shortcuts.
 
 ### Ticker (`/watchlist/:symbol`, M3)
