@@ -166,6 +166,8 @@ def test_a_rerun_adds_nothing_and_keeps_everything_ready(connect_app_db) -> None
         _count(conn, f"SELECT COUNT(*) FROM {table}") for table in ("filing_issuers", "price_bars", "xbrl_facts")
     ] == counts
     assert _status(conn)["NVDA"][0] == "ready"
+    # SEC's answers did not change, so no second copy is kept.
+    assert _count(conn, "SELECT COUNT(*) FROM raw_items WHERE kind = 'submissions' AND subject = %s", NVDA_CIK) == 1
     # Nothing is left pending, so a scheduled sweep finds nothing to do.
     assert _onboard(conn, sec, massive).meta.get("message") == "nothing_to_onboard"
 
@@ -231,6 +233,23 @@ def test_older_filing_pages_are_read_back_two_years_only(connect_app_db) -> None
     conn.rollback()
     assert stored == ["0001045810-25-000050", "0001045810-26-000300"]
     assert "/submissions/CIK0001045810-submissions-002.json" not in sec.paths()
+
+    # The record and the one older page read are kept as received, each under its own subject.
+    with conn.cursor() as cursor:
+        cursor.execute(
+            "SELECT kind, subject, url FROM raw_items WHERE kind = 'submissions' AND subject LIKE '%%1045810%%' "
+            "ORDER BY id"
+        )
+        kept = cursor.fetchall()
+    conn.rollback()
+    assert kept == [
+        ("submissions", NVDA_CIK, f"https://data.sec.gov/submissions/CIK{NVDA_CIK}.json"),
+        (
+            "submissions",
+            "CIK0001045810-submissions-001.json",
+            "https://data.sec.gov/submissions/CIK0001045810-submissions-001.json",
+        ),
+    ]
 
 
 def test_prices_start_at_the_listing_and_bars_of_an_earlier_security_are_dropped(connect_app_db) -> None:

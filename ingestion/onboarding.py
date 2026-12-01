@@ -42,7 +42,7 @@ from filings.xbrl import XbrlFact, parse_company_facts
 from ingestion.market_calendar import latest_published_session
 from ingestion.massive_client import MassiveClient, MassiveError
 from ingestion.price_bars import bar_rows, upsert_bars
-from ingestion.raw import buffer_raw
+from ingestion.raw import RawResponse, buffer_raw
 from ingestion.sec_client import SecClient, SecError
 from ingestion.sec_filings import normalise_filing_columns, normalise_recent_filings, upsert_filings
 from ingestion.sec_identity import IdentityError, resolve_issuer
@@ -154,19 +154,20 @@ class _Run:
 
     # --- steps -------------------------------------------------------------------------------------
 
-    def identify(self, instrument: _Instrument) -> tuple[str, dict[str, Any]] | None:
-        """(cik, submissions) once the instrument is backfilling; None if SEC rejected the symbol."""
+    def identify(self, instrument: _Instrument) -> tuple[str, dict[str, Any], RawResponse] | None:
+        """(cik, submissions, the submissions as received) once the instrument is backfilling; None if
+        SEC rejected the symbol."""
         conn = self.conn
         if instrument.cik and not self.run.force_refresh:
             try:
-                submissions = self.sec.submissions(instrument.cik)
+                submissions, raw = self.sec.submissions_raw(instrument.cik)
             except SecError as exc:
                 raise _StepError("filings", exc) from None
             if instrument.status == "pending":
                 _set_status(conn, instrument, "backfilling")
-            return instrument.cik, submissions
+            return instrument.cik, submissions, raw
         try:
-            issuer, submissions = resolve_issuer(instrument.symbol, self.ticker_map(), self.sec)
+            issuer, submissions, raw = resolve_issuer(instrument.symbol, self.ticker_map(), self.sec)
             if issuer.filer_type is None:
                 raise IdentityError(
                     f"SEC filings for CIK {issuer.cik} do not show whether {instrument.symbol} is a domestic "
@@ -195,22 +196,41 @@ class _Run:
             issuer.cik,
             issuer.filer_type,
         )
-        return issuer.cik, submissions
+        return issuer.cik, submissions, raw
 
-    def filings(self, cik: str, submissions: dict[str, Any]) -> int:
-        """Recent filings plus older pages back to ``since``, all stored as history."""
+    def filings(self, cik: str, submissions: dict[str, Any], raw: RawResponse) -> int:
+        """Recent filings plus older pages back to ``since``, all stored as history.
+
+        The record and each older page read are kept as received (ADR 0030), committed with the
+        filings parsed from them. A page's subject is its file name, so it has its own history.
+        """
         records, _invalid = normalise_recent_filings(cik, submissions)
+        kept: list[tuple[str, RawResponse]] = [(cik, raw)]
         oldest = min((record.filed_date for record in records), default=None)
         if oldest is None or oldest > self.since:
             for page in (submissions.get("filings") or {}).get("files") or []:
                 if str(page.get("filingTo") or "") < self.since.isoformat():
                     continue
                 try:
-                    older, _invalid = normalise_filing_columns(cik, self.sec.submissions_page(str(page["name"])))
+                    name = str(page["name"])
+                    payload, page_raw = self.sec.submissions_page_raw(name)
+                    older, _invalid = normalise_filing_columns(cik, payload)
                 except (SecError, KeyError, ValueError) as exc:
                     raise _StepError("filings", exc) from None
+                kept.append((name, page_raw))
                 records.extend(record for record in older if record.filed_date >= self.since)
+        for subject, response in kept:
+            buffer_raw(
+                self.conn,
+                response,
+                source="sec",
+                kind="submissions",
+                subject=subject,
+                task_run_id=self.run.id,
+                only_if_changed=True,
+            )
         _new, linked = upsert_filings(self.conn, records, is_backfill=True, task_run_id=self.run.id)
+        self.conn.commit()  # the raw copies, when there were no filings to store
         return linked
 
     def prices(self, instrument: _Instrument, cik: str | None) -> int:
@@ -356,8 +376,8 @@ def _onboard(state: _Run, instrument: _Instrument) -> None:
         identified = state.identify(instrument)
         if identified is None:
             return
-        cik, submissions = identified
-        loaded["filings"] = state.filings(cik, submissions)
+        cik, submissions, raw = identified
+        loaded["filings"] = state.filings(cik, submissions, raw)
     loaded["price_bars"] = state.prices(instrument, cik)
     if instrument.is_equity:
         loaded["xbrl_facts"] = state.xbrl(cik)

@@ -109,7 +109,7 @@ def check_with_sec(symbol: str) -> Issuer:
             ticker_map = TICKER_MAP.get(sec)
             if not any(str(row.get("ticker", "")).upper() == symbol for row in ticker_map):
                 raise HTTPException(status_code=422, detail=f"{symbol}: not found on any US exchange")
-            issuer, _submissions = resolve_issuer(symbol, ticker_map, sec)
+            issuer, _submissions, _raw = resolve_issuer(symbol, ticker_map, sec)
     except SecConfigurationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from None
     except IdentityError as exc:
