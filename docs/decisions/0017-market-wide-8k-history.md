@@ -30,6 +30,8 @@ These are kept apart from `filings` and `filing_issuers`, so nothing here can re
 
 **Backfill** is about 9,000 companies at 150 a run: about 60 runs, roughly 10 hours once. After that, a few hundred companies a day.
 
+*Update, 1 Dec 2026:* the SEC poll now runs on its own worker ([ADR 0019](0019-alert-worker-and-shared-rate-limits.md)), so a run reads up to 600 companies: about 2 minutes at SEC's average of 5 a second, about 4 if each needs an older page. It still ends before the next run is due. A full backfill would take about 2.5 hours.
+
 **Events.** `research.events.eight_k_events(reader, items)` gives one event per company and filing date, from original 8-Ks carrying any of the items, timed at the earliest acceptance. `compute_base_rates` takes `{"event": "8k_items", "items": ["2.02"]}`.
 
 **The symbol is the company's listed ticker as SEC lists it now.** It is the first ticker on NYSE, Nasdaq or another US exchange; over-the-counter tickers aren't in the market-wide bars. Submissions records keep no ticker history. So a company that has since changed ticker goes unmatched rather than mismatched, unless its old ticker passed to another company. The report's match counts show how many.

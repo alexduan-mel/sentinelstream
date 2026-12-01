@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from ingestion.http import Pacer
-from ingestion.market_bars import history_start, ingest_market_bars, market_bar_rows, trading_days
+from ingestion.market_bars import DEFAULT_MAX_DAYS, history_start, ingest_market_bars, market_bar_rows, trading_days
 from ingestion.market_calendar import NEW_YORK
 from ingestion.massive_client import MassiveClient, MassiveConfigurationError, MassiveEntitlementError, MassiveError
 from orchestration.task_runs import TaskRun, enqueue_run
@@ -196,13 +196,14 @@ def test_runs_load_a_few_days_each_oldest_first_then_stop_asking(connect_app_db)
     with fake.client() as client:
         first = ingest_market_bars(_run(conn), conn, massive=client, now=NOW)
         assert first.status == "succeeded"
-        assert fake.days() == ALL_DAYS[:5]
-        assert first.meta["remaining_days"] == len(ALL_DAYS) - 5
-        assert (first.fetched_count, first.inserted_count) == (15, 15)
+        assert fake.days() == ALL_DAYS[:DEFAULT_MAX_DAYS]
+        assert first.meta["remaining_days"] == len(ALL_DAYS) - DEFAULT_MAX_DAYS
+        assert (first.fetched_count, first.inserted_count) == (3 * DEFAULT_MAX_DAYS, 3 * DEFAULT_MAX_DAYS)
 
         second = ingest_market_bars(_run(conn, max_days=3), conn, massive=client, now=NOW)
-        assert fake.days()[5:] == ALL_DAYS[5:8]
-        assert second.meta["loaded"] == [d.isoformat() for d in ALL_DAYS[5:8]]
+        loaded = ALL_DAYS[DEFAULT_MAX_DAYS : DEFAULT_MAX_DAYS + 3]
+        assert fake.days()[DEFAULT_MAX_DAYS:] == loaded
+        assert second.meta["loaded"] == [d.isoformat() for d in loaded]
 
         rest = ingest_market_bars(_run(conn, max_days=1000), conn, massive=client, now=NOW)
         assert rest.status == "succeeded"
@@ -297,7 +298,7 @@ def test_a_provider_error_stops_the_run_and_the_next_run_resumes(connect_app_db)
 
         fake.failing.clear()
         ingest_market_bars(_run(conn), conn, massive=client, now=NOW)
-    assert fake.days()[-5:] == ALL_DAYS[2:7]
+    assert fake.days()[-DEFAULT_MAX_DAYS:] == ALL_DAYS[2 : 2 + DEFAULT_MAX_DAYS]
 
 
 def test_a_first_day_error_fails_the_run(connect_app_db) -> None:
