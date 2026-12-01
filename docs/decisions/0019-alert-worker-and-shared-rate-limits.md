@@ -1,6 +1,6 @@
 # 0019: An alert-only worker, and rate limits shared through Postgres
 
-Status: accepted, 29 Nov 2026 (proposed 27 Nov 2026). Built at the start of M5 week 2; Finnhub gets its own shared limit (60 requests a minute) beside SEC's and Massive's.
+Status: accepted, 29 Nov 2026 (proposed 27 Nov 2026). Built at the start of M5 week 2; Finnhub gets its own shared limit (60 requests a minute) beside SEC's and Massive's. Step 1 (shared buckets, migration 029) built 1 Dec 2026, when week 2 started early.
 
 ## Context
 
@@ -41,7 +41,7 @@ Claiming, advisory locks, heartbeats, reconciliation and the `task_run_failed` l
 
 | Column | Meaning |
 | --- | --- |
-| `name` | `sec`, `massive` |
+| `name` | `sec`, `massive`, `finnhub` |
 | `capacity` | most tokens the bucket holds (the largest burst) |
 | `refill_per_second` | how fast tokens come back |
 | `tokens` | tokens left at `updated_at` (fractional, see below) |
@@ -74,6 +74,7 @@ RETURNING tokens;
 | --- | --- | --- | --- | --- |
 | `sec` | 5 | 5 a second | 10 in any second | 10 a second |
 | `massive` | 1 | 1 every 12.5 s | 5 in any minute | 5 a minute |
+| `finnhub` | 1 | 59 a minute | 60 in any minute | 60 a minute |
 
 The averages are what we use today, now enforced across every process. They are stored in the table, so a plan change is a migration, not a code change.
 

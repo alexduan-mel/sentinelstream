@@ -1,8 +1,9 @@
 """Client-side pacing and retries shared by every provider client (ground rule 5).
 
 Carried over from the prototype, which had one copy in the SEC client and another in the Massive
-client. Both now use ``Pacer`` for spacing and ``send_with_retries`` for exponential backoff that
-honours ``Retry-After``.
+client. Both now use a ``Limiter`` for spacing and ``send_with_retries`` for exponential backoff that
+honours ``Retry-After``. SEC and Massive use the bucket shared through Postgres
+(``ingestion.rate_buckets``, ADR 0019); ``Pacer`` counts within one process (the Slack webhook, tests).
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import time
 from collections.abc import Callable, Collection
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from typing import Protocol
 
 import httpx
 
@@ -24,6 +26,16 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+
+class Limiter(Protocol):
+    """What ``send_with_retries`` needs from a rate limit."""
+
+    def wait(self) -> None:
+        """Block until a request may be sent, and count it."""
+
+    def hold_off(self, seconds: float) -> None:
+        """Send nothing for at least ``seconds``."""
 
 
 class Pacer:
@@ -81,7 +93,7 @@ def retry_after_seconds(response: httpx.Response, *, now: datetime | None = None
 def send_with_retries(
     send: Callable[[], httpx.Response],
     *,
-    pacer: Pacer,
+    pacer: Limiter,
     attempts: int = 4,
     base_delay: float = 1.0,
     max_delay: float = 60.0,

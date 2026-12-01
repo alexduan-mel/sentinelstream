@@ -8,8 +8,9 @@ Carried over from the prototype's ``company_context/sec_client.py``. Changes:
 * Retries use the shared ``ingestion.http`` helpers. SEC answers a rate-limit breach with 403, so 403
   is retried too.
 
-SEC's fair-access policy allows 10 requests a second; this client stays at 5. The pacer is shared by
-every client in the process, so the limit holds however many clients a worker creates.
+SEC's fair-access policy allows 10 requests a second. Every client in every process takes its tokens
+from the ``sec`` bucket shared through Postgres (ADR 0019), which allows 10 in any second and averages
+5, so the limit holds however many clients and processes call SEC.
 """
 
 from __future__ import annotations
@@ -21,7 +22,8 @@ from typing import Any
 
 import httpx
 
-from ingestion.http import RETRY_STATUSES, Pacer, send_with_retries
+from ingestion.http import RETRY_STATUSES, Limiter, send_with_retries
+from ingestion.rate_buckets import shared_bucket
 from ingestion.raw import RawResponse
 
 TICKER_MAP_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
@@ -31,12 +33,9 @@ COMPANY_FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
 ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{folder}/{name}"
 FULL_INDEX_URL = "https://www.sec.gov/Archives/edgar/full-index/{year}/QTR{quarter}/form.idx"
 INSIDER_DATASETS_URL = "https://www.sec.gov/data-research/sec-markets-data/insider-transactions-data-sets"
-REQUESTS_PER_SECOND = 5
 MAX_RESPONSE_BYTES = 20_000_000
 MAX_DATASET_BYTES = 200_000_000
 TIMEOUT = httpx.Timeout(20.0, connect=5.0)
-
-SHARED_PACER = Pacer(1.0 / REQUESTS_PER_SECOND)
 
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 _CIK = re.compile(r"^[0-9]{10}$")
@@ -78,10 +77,10 @@ class SecClient:
         user_agent: str,
         *,
         transport: httpx.BaseTransport | None = None,
-        pacer: Pacer = SHARED_PACER,
+        pacer: Limiter | None = None,
         base_delay: float = 1.0,
     ) -> None:
-        self._pacer = pacer
+        self._pacer = pacer or shared_bucket("sec")
         self._base_delay = base_delay
         self._http = httpx.Client(
             headers={"User-Agent": user_agent, "Accept-Encoding": "gzip, deflate"},

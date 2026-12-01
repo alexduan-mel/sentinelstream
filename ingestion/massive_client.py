@@ -2,7 +2,8 @@
 
 Carried over from the prototype's ``ingestion/massive_client.py``. Massive authenticates with an
 ``apiKey`` query parameter, so raw URLs are never logged and the key is redacted from error text.
-Requests are paced by ``MASSIVE_RATE_LIMIT_PER_MINUTE`` (default 5, the free plan's limit).
+Requests take their tokens from the ``massive`` bucket shared through Postgres (ADR 0019): 5 a minute,
+the free plan's limit, across every process and run. A plan change is a migration that updates the row.
 """
 
 from __future__ import annotations
@@ -14,11 +15,11 @@ from typing import Any
 
 import httpx
 
-from ingestion.http import Pacer, send_with_retries
+from ingestion.http import Limiter, send_with_retries
+from ingestion.rate_buckets import shared_bucket
 from ingestion.raw import RawResponse
 
 BASE_URL = "https://api.massive.com"
-DEFAULT_RATE_LIMIT_PER_MINUTE = 5
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 SPLITS_PAGE_LIMIT = 1000
 
@@ -46,19 +47,6 @@ def api_key_from_env() -> str:
     return value
 
 
-def rate_limit_from_env() -> int:
-    raw = os.getenv("MASSIVE_RATE_LIMIT_PER_MINUTE", "").strip()
-    if not raw:
-        return DEFAULT_RATE_LIMIT_PER_MINUTE
-    try:
-        value = int(raw)
-    except ValueError:
-        value = 0
-    if value <= 0:
-        raise MassiveConfigurationError(f"MASSIVE_RATE_LIMIT_PER_MINUTE must be a positive integer, got {raw!r}")
-    return value
-
-
 @dataclass(frozen=True)
 class TickerDetails:
     name: str | None
@@ -71,19 +59,18 @@ class MassiveClient:
         self,
         api_key: str,
         *,
-        requests_per_minute: int = DEFAULT_RATE_LIMIT_PER_MINUTE,
         transport: httpx.BaseTransport | None = None,
-        pacer: Pacer | None = None,
+        pacer: Limiter | None = None,
         base_delay: float = 2.0,
     ) -> None:
         self._api_key = api_key
-        self._pacer = pacer or Pacer(60.0 / requests_per_minute)
+        self._pacer = pacer or shared_bucket("massive")
         self._base_delay = base_delay
         self._http = httpx.Client(base_url=BASE_URL, timeout=TIMEOUT, transport=transport)
 
     @classmethod
     def from_env(cls) -> MassiveClient:
-        return cls(api_key_from_env(), requests_per_minute=rate_limit_from_env())
+        return cls(api_key_from_env())
 
     def __enter__(self) -> MassiveClient:
         return self
