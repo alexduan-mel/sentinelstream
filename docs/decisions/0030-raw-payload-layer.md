@@ -1,6 +1,6 @@
 # 0030: Raw payloads kept unchanged in S3
 
-Status: proposed, 1 Dec 2026. Built in M5 week 1; the news sources join it in week 2.
+Status: accepted, 1 Dec 2026 (owner merged #81). Built in M5 week 1; the news sources join it in week 2.
 
 ## Context
 

@@ -1,6 +1,6 @@
 # 0031: A daily digest to Slack at 17:30 New York time
 
-Status: proposed, 1 Dec 2026. Built in M5 week 1; news joins it in week 2.
+Status: accepted, 1 Dec 2026 (owner merged #81). Built in M5 week 1; news joins it in week 2.
 
 ## Context
 
