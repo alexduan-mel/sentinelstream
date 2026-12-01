@@ -68,15 +68,15 @@ RETURNING tokens;
 
 **Shared backing off.** A `Retry-After`, or a backoff after an error, sets `blocked_until = GREATEST(blocked_until, clock_timestamp() + delay)`. Every process then holds off, not only the one that was told.
 
-**Settings.** A bucket can't exceed the provider's limit in any window if `capacity + refill_per_second × window ≤ limit`:
+**Settings.** A bucket sends at most `capacity + refill_per_second × window` in any window. Each bucket stays about 20–30% under the provider's limit, because requests sent evenly can still arrive bunched, and the provider counts on its own clock (margin added on 1 Dec 2026 in migration 030, owner's decision):
 
 | Bucket | Capacity | Refill | Most in any window | Provider limit |
 | --- | --- | --- | --- | --- |
-| `sec` | 5 | 5 a second | 10 in any second | 10 a second |
-| `massive` | 1 | 1 every 12.5 s | 5 in any minute | 5 a minute |
-| `finnhub` | 1 | 59 a minute | 60 in any minute | 60 a minute |
+| `sec` | 2 | 5 a second | 7 in any second | 10 a second |
+| `massive` | 1 | 1 every 16 s | 4 in any minute | 5 a minute |
+| `finnhub` | 1 | 49 a minute | 50 in any minute | 60 a minute |
 
-The averages are what we use today, now enforced across every process. They are stored in the table, so a plan change is a migration, not a code change.
+SEC's average stays at today's 5 a second; Massive's drops from 5 to 3.75 a minute, so its runs are about a fifth slower. The settings are stored in the table, so a plan change is a migration, not a code change.
 
 **Its own connection.** Each process takes tokens on its own autocommit connection, opened on first use, never on a job's connection. A long job's open transaction must never hold the bucket's row. If the database can't be reached, the request fails like any other database failure, and the run ends `failed` with the error.
 
