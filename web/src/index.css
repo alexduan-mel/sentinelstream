@@ -71,3 +71,29 @@ a {
     animation: none;
   }
 }
+
+/* A phone: the top bar grows to two rows (name and menu, then the tabs), and a table wider than the
+   screen scrolls sideways inside its own box instead of moving the whole page. */
+.ant-layout-header.sentinel-top-bar-narrow {
+  height: auto;
+  line-height: normal;
+  padding-inline: 16px;
+  padding-top: 8px;
+}
+
+.sentinel-top-bar-narrow .sentinel-nav-tabs .ant-tabs-tab {
+  padding-block: 10px;
+}
+
+@media (max-width: 767px) {
+  .ant-table-wrapper .ant-table-content {
+    overflow-x: auto;
+  }
+
+  /* Fixed layout gives the set widths first; squeezed to a phone, the columns without one got
+     nothing (a Form 4 row's owner and security vanished). Auto layout never shrinks a column below
+     its content; what no longer fits scrolls sideways in the box above. */
+  .ant-table-wrapper .ant-table-content > table {
+    table-layout: auto !important;
+  }
+}

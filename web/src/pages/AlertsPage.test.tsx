@@ -624,4 +624,35 @@ describe("AlertsPage", () => {
     fireEvent.click(within(pager).getByText("2"));
     await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/?page=2"));
   });
+
+  it("shows a stack of rows instead of the table on a phone, and opens one when tapped", async () => {
+    const width = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    try {
+      mockApi({ items: [form4, earnings], total: 2 });
+      renderPage();
+
+      const list = await screen.findByRole("region", { name: "Filings" });
+      expect(screen.queryByRole("table")).toBeNull();
+      const rows = within(list).getAllByRole("button");
+      expect(rows.map((row) => row.textContent)).toEqual([
+        expect.stringContaining("AMZN · Form 4"),
+        expect.stringContaining("NVDA · 8-K")
+      ]);
+      // The first item and how many more, the time, and the Materiality · Slack cell.
+      expect(
+        within(rows[1]).getByText("Item 2.02 · Results of Operations and Financial Condition")
+      ).toBeTruthy();
+      expect(within(rows[1]).getByText("+1 more")).toBeTruthy();
+      expect(within(rows[1]).getByText("16:05 ET")).toBeTruthy();
+      expect(within(rows[1]).getByText("Skipped")).toBeTruthy();
+      expect(within(list).getByText("Fri, Nov 20")).toBeTruthy();
+
+      fireEvent.click(rows[1]);
+      expect(await screen.findByRole("heading", { name: "NVDA · 8-K" })).toBeTruthy();
+      expect(screen.getByText("← Alerts")).toBeTruthy();
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+    }
+  });
 });

@@ -239,7 +239,7 @@ export function TasksPage() {
 
       <Space orientation="vertical" size={8} className="w-full">
         <SectionTitle>Run history</SectionTitle>
-        <Space size={8}>
+        <Space size={8} wrap>
           <Select<string>
             allowClear
             placeholder="All tasks"
