@@ -1,6 +1,6 @@
 # 0029: One `events` index for filings and news
 
-Status: proposed, 1 Dec 2026. Built in M5 week 1.
+Status: accepted, 1 Dec 2026 (owner merged #81). Built in M5 week 1.
 
 ## Context
 
