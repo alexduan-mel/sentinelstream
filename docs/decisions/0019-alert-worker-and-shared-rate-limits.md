@@ -1,6 +1,6 @@
 # 0019: An alert-only worker, and rate limits shared through Postgres
 
-Status: accepted, 29 Nov 2026 (proposed 27 Nov 2026). Built at the start of M5 week 2; Finnhub gets its own shared limit (60 requests a minute) beside SEC's and Massive's. Step 1 (shared buckets, migration 029) built 1 Dec 2026, when week 2 started early.
+Status: accepted, 29 Nov 2026 (proposed 27 Nov 2026). Built at the start of M5 week 2; Finnhub gets its own shared limit (60 requests a minute) beside SEC's and Massive's. Step 1 (shared buckets, migrations 029 and 030) and step 2 (alert worker, migration 031) built 1 Dec 2026, when week 2 started early. The daily digest ([ADR 0031](0031-daily-digest.md)), added after this ADR, also runs on the alert worker (see the table below).
 
 ## Context
 
@@ -25,11 +25,13 @@ The poll waits until whatever is running finishes. Alert latency, whose target i
 
 ### 1. A worker only for alerts
 
-A third queue, `alerts`, next to `default` and `research`. The `ingest_sec_filings` task moves to it. That task polls EDGAR, classifies new links (reading Form 4 XML) and delivers to Slack. A new Compose service, `alert-worker`, runs the same image with `--queue alerts`. Nothing else is ever queued there, so a poll never waits behind another task: only behind the previous poll, which the per-task lock already handles.
+A third queue, `alerts`, next to `default` and `research`. The `ingest_sec_filings` task moves to it. That task polls EDGAR, classifies new links (reading Form 4 XML) and delivers to Slack. A new Compose service, `alert-worker`, runs the same image with `--queue alerts`.
+
+The daily digest (`send_daily_digest`, [ADR 0031](0031-daily-digest.md)) was added after this ADR and goes there too (1 Dec 2026). It is short, a few queries and one Slack message, and it is the only other task that sends to Slack, so every Slack message still comes from one process and the per-process Slack pacer holds. It also means the 17:30 digest is never late behind a backfill. At worst a poll waits a few seconds behind the day's digest. Nothing else is queued on `alerts`.
 
 | Worker | Queue | Tasks |
 | --- | --- | --- |
-| `alert-worker` (new) | `alerts` | `ingest_sec_filings` |
+| `alert-worker` (new) | `alerts` | `ingest_sec_filings`, `send_daily_digest` |
 | `worker` | `default` | prices, market-wide bars, splits, insider datasets, market-wide 8-Ks, onboarding |
 | `research-worker` | `research` | `compute_base_rates` |
 
@@ -111,7 +113,7 @@ The new sizes are set in the last PR, after the bucket is live.
   - the bucket's arithmetic: refill, cap, fractions, wait time;
   - two connections taking tokens at once: the total taken over a time span never exceeds `capacity + rate × span`;
   - `blocked_until` makes the other connection wait;
-  - the alert worker claims only `ingest_sec_filings`;
+  - the alert worker claims only `ingest_sec_filings` and `send_daily_digest`;
   - a long run on `default` doesn't delay a poll on `alerts`.
 
 ## Rollout

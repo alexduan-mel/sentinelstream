@@ -15,7 +15,8 @@ from orchestration.task_runs import RunResult, enqueue_run
 from orchestration.worker import process_next, work
 
 TASK = "ingest_prices"
-OTHER_TASK = "ingest_sec_filings"
+OTHER_TASK = "ingest_sec_filings"  # on the alerts queue (ADR 0019)
+DEFAULT_TASK = "ingest_splits"
 GRACE = timedelta(seconds=60)
 PENDING_TIMEOUT = timedelta(hours=1)
 
@@ -142,7 +143,7 @@ def test_uncommitted_handler_writes_are_rolled_back(connect_app_db) -> None:
 
 def test_work_loop_drains_the_queue_and_stops_on_request(connect_app_db, tmp_path: Path) -> None:
     control = connect_app_db()
-    run_ids = [_enqueue(control, TASK), _enqueue(control, OTHER_TASK)]
+    run_ids = [_enqueue(control, TASK), _enqueue(control, DEFAULT_TASK)]
     stop = threading.Event()
     done = []
 
@@ -157,7 +158,7 @@ def test_work_loop_drains_the_queue_and_stops_on_request(connect_app_db, tmp_pat
         target=work,
         args=(control, stop),
         kwargs={
-            "handlers": {TASK: handler, OTHER_TASK: handler},
+            "handlers": {TASK: handler, DEFAULT_TASK: handler},
             "connect": connect_app_db,
             "poll_seconds": 0.1,
             "heartbeat": heartbeat,
@@ -169,6 +170,81 @@ def test_work_loop_drains_the_queue_and_stops_on_request(connect_app_db, tmp_pat
     assert not thread.is_alive()
     assert done == run_ids
     assert healthcheck.main(["--max-age", "60", "--file", str(heartbeat.path)]) == 0
+
+
+# --- alert worker (ADR 0019) -----------------------------------------------------------------------
+
+
+def test_alerts_queue_holds_only_the_poll_and_the_digest(connect_app_db) -> None:
+    conn = connect_app_db()
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT queue, array_agg(task_id ORDER BY task_id) FROM task_definitions GROUP BY queue")
+        queues = dict(cursor.fetchall())
+    conn.rollback()
+
+    assert queues["alerts"] == ["ingest_sec_filings", "send_daily_digest"]
+    assert "compute_base_rates" in queues["research"]
+    assert TASK in queues["default"] and DEFAULT_TASK in queues["default"]
+
+
+def test_alert_worker_claims_only_alert_tasks(connect_app_db) -> None:
+    conn = connect_app_db()
+    prices = _enqueue(conn, TASK)
+    poll = _enqueue(conn, OTHER_TASK)
+    digest = _enqueue(conn, "send_daily_digest")
+    handlers = {name: (lambda run, job_conn: RunResult()) for name in (TASK, OTHER_TASK, "send_daily_digest")}
+
+    def drain(queue: str) -> None:
+        while process_next(conn, handlers=handlers, connect=connect_app_db, instance=queue, queue=queue):
+            pass
+
+    drain("alerts")
+    assert [_status(conn, run_id)[0] for run_id in (prices, poll, digest)] == ["pending", "succeeded", "succeeded"]
+    drain("default")
+    assert _status(conn, prices)[0] == "succeeded"
+
+
+def test_a_long_run_on_default_does_not_delay_a_poll(connect_app_db, tmp_path: Path) -> None:
+    control = connect_app_db()
+    backfill = _enqueue(control, TASK)
+    started, release, stop = threading.Event(), threading.Event(), threading.Event()
+
+    def long_backfill(run, job_conn):
+        started.set()
+        release.wait(timeout=10)
+        return RunResult()
+
+    default_worker = threading.Thread(
+        target=work,
+        args=(connect_app_db(), stop),
+        kwargs={
+            "handlers": {TASK: long_backfill},
+            "connect": connect_app_db,
+            "poll_seconds": 0.1,
+            "heartbeat": service.Heartbeat(tmp_path / "default"),
+        },
+    )
+    default_worker.start()
+    try:
+        assert started.wait(timeout=10)
+        poll = _enqueue(control, OTHER_TASK)
+
+        processed = process_next(
+            connect_app_db(),
+            handlers={OTHER_TASK: lambda run, job_conn: RunResult()},
+            connect=connect_app_db,
+            instance="alerts",
+            queue="alerts",
+        )
+
+        assert processed
+        assert _status(control, poll)[0] == "succeeded"
+        assert _status(control, backfill)[0] == "running"
+    finally:
+        stop.set()
+        release.set()
+        default_worker.join(timeout=10)
+    assert _status(control, backfill)[0] == "succeeded"
 
 
 # --- scheduler -------------------------------------------------------------------------------------
@@ -232,7 +308,11 @@ def test_scheduled_run_flows_through_to_the_worker(connect_app_db) -> None:
 
     _, created = scheduler.tick(scheduler_conn, now, pending_timeout=PENDING_TIMEOUT, running_grace=GRACE)
     process_next(
-        worker_conn, handlers={OTHER_TASK: lambda run, conn: RunResult()}, connect=connect_app_db, instance="w"
+        worker_conn,
+        handlers={OTHER_TASK: lambda run, conn: RunResult()},
+        connect=connect_app_db,
+        instance="w",
+        queue="alerts",
     )
 
     assert _status(worker_conn, created[0]) == ("succeeded", None)

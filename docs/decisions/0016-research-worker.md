@@ -21,3 +21,7 @@ The base-rate calculator can't be made that short. It reads two years of bars fo
 - One more container, about 60 MB idle. The instance has about 1 GB available since moving to `t4g.small`.
 - A research run and an SEC poll can run at the same moment, each on its own database connection.
 - A task that both calls a provider and computes for long would need splitting into two tasks, one per queue.
+
+## Update, 1 Dec 2026
+
+A third queue, `alerts`, now holds the SEC poll and the daily digest, served by `alert-worker`; ingestion and onboarding stay on `default` ([ADR 0019](0019-alert-worker-and-shared-rate-limits.md)). Provider rate limits are now shared through Postgres, so a research task that called SEC or Massive would no longer break them.
