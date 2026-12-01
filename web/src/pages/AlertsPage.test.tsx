@@ -2,14 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import {
-  filingsQuery,
-  itemLabel,
-  pollLine,
-  purchaseLabel,
-  type Filing,
-  type FilingDetail
-} from "../api/filings";
+import { filingsQuery, itemLabel, pollLine, type Filing, type FilingDetail } from "../api/filings";
 import type { TaskDefinition } from "../api/tasks";
 import { activeNavKey, navTarget } from "../components/TopBar";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -183,14 +176,6 @@ describe("filings helpers", () => {
       filingsQuery({ tickers: [], formTypes: [], materiality: "high", limit: 50, offset: 0 })
     );
     expect(high.get("materiality")).toBe("high");
-  });
-
-  it("labels an open-market purchase with its shares", () => {
-    expect(purchaseLabel(form4)).toBe("Open-market purchase · 12,400 sh");
-    expect(purchaseLabel({ ...form4, purchase_shares: 1400.5 })).toBe(
-      "Open-market purchase · 1,400.5 sh"
-    );
-    expect(purchaseLabel(earnings)).toBeNull();
   });
 
   it("says how often the poller runs, when it last ran and when it runs next", () => {

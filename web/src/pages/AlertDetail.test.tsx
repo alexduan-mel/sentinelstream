@@ -12,12 +12,30 @@ import {
 import { installDomStubs } from "../test/dom";
 import { AlertDetail, clearDetailCache } from "./AlertDetail";
 
-beforeAll(installDomStubs);
+// A plain in-memory store: Node 25's own localStorage global shadows jsdom's and is unusable here.
+const stored = new Map<string, string>();
+beforeAll(() => {
+  installDomStubs();
+  Object.defineProperty(window, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+      removeItem: (key: string) => void stored.delete(key),
+      clear: () => stored.clear()
+    }
+  });
+});
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   clearDetailCache();
+  window.localStorage.clear();
 });
+
+function openRecord() {
+  fireEvent.click(screen.getByText("Filing record"));
+}
 
 function stats(n: number, mean: number, extra: Partial<BaseRateStats> = {}): BaseRateStats {
   return {
@@ -128,17 +146,27 @@ describe("AlertDetail", () => {
       "/journal/new?ticker=AMZN&alert=0001018724-26-000002"
     );
     expect(fetchMock).toHaveBeenCalledWith("/api/filings/0001018724-26-000002", expect.anything());
-    expect(screen.getByText("Open-market purchase · 1,000 sh")).toBeTruthy();
+    expect(screen.getByText("Open-market purchase 1,000 sh")).toBeTruthy();
+    expect(screen.getByText("Jassy Andrew R · Director")).toBeTruthy();
     expect(
       screen.getByText("Flagged: Open-market purchase by Jassy Andrew R (Director)")
     ).toBeTruthy();
+    // Delivery and how fast, under the title, without opening the record.
+    expect(screen.getByText("· 4m 10s after EDGAR accepted it")).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Read the filing on SEC ↗" }).getAttribute("href")
+    ).toBe(purchase.primary_document_url);
+
+    openRecord();
     expect(screen.getByText("3m 0s")).toBeTruthy(); // detection delay
     expect(screen.getByText("4m 10s")).toBeTruthy(); // acceptance to Slack
     expect(screen.getByRole("link", { name: "xslF345X05/form4.xml ↗" }).getAttribute("href")).toBe(
       purchase.primary_document_url
     );
 
-    const row = screen.getByText("Jassy Andrew R").closest("tr") as HTMLElement;
+    const row = screen
+      .getByText("Jassy Andrew R", { selector: "td span" })
+      .closest("tr") as HTMLElement;
     expect(within(row).getByText("P · Open-market or private purchase")).toBeTruthy();
     expect(within(row).getByText("$181.25")).toBeTruthy();
     expect(within(row).getByText("12,400")).toBeTruthy();
@@ -154,6 +182,8 @@ describe("AlertDetail", () => {
       items: [{ number: "2.02", title: "Results of Operations and Financial Condition" }],
       purchase_shares: null,
       slack: null,
+      history: true,
+      description: [],
       detection_delay_seconds: null,
       alert_latency_seconds: null,
       slack_attempts: null,
@@ -165,7 +195,9 @@ describe("AlertDetail", () => {
     expect(
       screen.getByText("Item 2.02 · Results of Operations and Financial Condition")
     ).toBeTruthy();
-    expect(screen.getAllByText("History").length).toBe(2); // detection delay and the issuer row
+    expect(screen.getAllByText("History").length).toBe(1); // why it was never pushed, by the tag
+    openRecord();
+    expect(screen.getAllByText("History").length).toBe(3); // and detection delay, the issuer row
     expect(screen.queryByText("Form 4 transactions")).toBeNull();
   });
 
@@ -233,5 +265,43 @@ describe("AlertDetail", () => {
   it("labels Form 4 codes from SEC's list", () => {
     expect(form4CodeLabel("S")).toBe("S · Open-market or private sale");
     expect(form4CodeLabel("Q")).toBe("Q");
+  });
+
+  it("reads in order: what it says, Form 4 rows, base rates, then the record, collapsed", async () => {
+    renderAt(purchase.accession_no, purchase);
+    await screen.findByRole("heading", { name: "AMZN · Form 4" });
+
+    const text = document.body.textContent ?? "";
+    const at = (s: string) => text.indexOf(s);
+    expect(at("Open-market purchase 1,000 sh")).toBeLessThan(at("Form 4 transactions"));
+    expect(at("Form 4 transactions")).toBeLessThan(at("What followed similar filings"));
+    expect(at("What followed similar filings")).toBeLessThan(at("Filing record"));
+    expect(screen.queryByText("Accession number")).toBeNull(); // collapsed
+    expect(screen.getByText(/the company it is listed under$/)).toBeTruthy();
+  });
+
+  it("remembers in this browser whether the record was left open", async () => {
+    renderAt(purchase.accession_no, purchase);
+    await screen.findByRole("heading", { name: "AMZN · Form 4" });
+    openRecord();
+    expect(await screen.findByText("Accession number")).toBeTruthy();
+    cleanup();
+
+    render(
+      <MemoryRouter>
+        <AlertDetail accessionNo={purchase.accession_no} />
+      </MemoryRouter>
+    );
+    expect(screen.getByText("Accession number")).toBeTruthy(); // open from the start
+  });
+
+  it("says nothing about Slack timing for a filing that was not pushed", async () => {
+    renderAt(purchase.accession_no, {
+      ...purchase,
+      slack: { status: "skipped", delivered_at: null, detail: "too old" },
+      alert_latency_seconds: null
+    });
+    expect(await screen.findByText("Skipped")).toBeTruthy();
+    expect(screen.queryByText(/after EDGAR accepted it/)).toBeNull();
   });
 });
