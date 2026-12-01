@@ -216,15 +216,16 @@ def test_a_missing_bucket_fails_clearly(connect_app_db) -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "limit", "window_seconds"),
-    [("sec", 10, 1), ("massive", 5, 60), ("finnhub", 60, 60)],
+    ("name", "most", "window_seconds"),
+    # Provider limits: SEC 10 a second, Massive 5 a minute, Finnhub 60 a minute. Each bucket keeps a margin.
+    [("sec", 7, 1), ("massive", 4, 60), ("finnhub", 50, 60)],
 )
-def test_seeded_buckets_stay_within_each_providers_limit(connect_app_db, name, limit, window_seconds) -> None:
+def test_seeded_buckets_stay_under_each_providers_limit(connect_app_db, name, most, window_seconds) -> None:
     with connect_app_db().cursor() as cursor:
         cursor.execute("SELECT capacity, refill_per_second, tokens FROM rate_buckets WHERE name = %s", (name,))
         capacity, refill, tokens = cursor.fetchone()
     # Whole requests in any window: at most capacity + refill x window.
-    assert math.floor(capacity + refill * window_seconds + 1e-9) <= limit
+    assert math.floor(capacity + refill * window_seconds + 1e-9) == most
     assert tokens == capacity
 
 
