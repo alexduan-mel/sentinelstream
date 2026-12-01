@@ -96,6 +96,15 @@ def test_list_tasks_shows_seeded_definitions(signed_in_client) -> None:
             "enabled": True,
             "next_run_at": None,
             "last_run": None,
+        },  # First scheduled at the next 17:30 ET, never sent at deploy time.
+        {
+            "task_id": "send_daily_digest",
+            "label": "Send daily digest",
+            "schedule_label": "Daily 17:30 ET",
+            "trigger_mode": "automatic",
+            "enabled": True,
+            "next_run_at": None,
+            "last_run": None,
         },
     ]
 

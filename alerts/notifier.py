@@ -1,4 +1,5 @@
-"""The notifier interface: what an alert carries and what a channel must do with it (ADR 0009).
+"""The notifier interface: what an alert or a daily digest carries and what a channel must do with it
+(ADR 0009, ADR 0031).
 
 Slack is the only channel in M1 (``alerts.slack``). Email or Telegram can be added later as another
 ``Notifier`` with its own ``channel`` name; deliveries are recorded and deduplicated per channel, so a
@@ -7,8 +8,8 @@ new channel does not resend what Slack already had.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import Protocol
 
 
@@ -48,10 +49,69 @@ class Alert:
         return list(dict.fromkeys(issuer.reason for issuer in self.issuers))
 
 
+@dataclass(frozen=True)
+class DigestItem:
+    """One filing (later, one story) in a digest section."""
+
+    accession_no: str
+    tickers: tuple[str, ...]
+    form_type: str
+    lines: tuple[str, ...]  # what it is: the rule's reason, or its 8-K items with titles
+    accepted_at: datetime
+    sec_url: str
+    # Slack delivery, for a high item: pending, delivered or skipped (None: never queued).
+    delivery: str | None = None
+    delivered_at: datetime | None = None
+    delivery_detail: str | None = None
+
+
+@dataclass(frozen=True)
+class DigestCount:
+    ticker: str
+    form_type: str
+    count: int
+
+
+@dataclass(frozen=True)
+class DigestPolls:
+    """The SEC poll's runs in the window, and other tasks' failures."""
+
+    runs: int
+    succeeded: int
+    expected: int  # what a 5-minute schedule allows in the window
+    last_succeeded_at: datetime | None
+    other_statuses: dict[str, int] = field(default_factory=dict)  # partial, failed, skipped...
+    failed_tasks: dict[str, int] = field(default_factory=dict)  # other tasks' failed runs by task_id
+
+    @property
+    def looks_stopped(self) -> bool:
+        """Well under what the schedule allows: how a stopped scheduler shows itself."""
+        return self.runs < 0.8 * self.expected
+
+
+@dataclass(frozen=True)
+class Digest:
+    digest_date: date  # the New York date it is for
+    window_start: datetime
+    window_end: datetime
+    late: bool
+    high: tuple[DigestItem, ...]
+    worth_a_look: tuple[DigestItem, ...]  # 8-K items 7.01 and 8.01 that were not pushed
+    counts: tuple[DigestCount, ...]  # everything else new, by ticker and form
+    polls: DigestPolls
+
+    @property
+    def quiet(self) -> bool:
+        return not (self.high or self.worth_a_look or self.counts)
+
+
 class Notifier(Protocol):
     channel: str
 
     def send(self, alert: Alert) -> None:
         """Deliver one alert. Raises ``NotifierError`` if the channel did not accept it."""
+
+    def send_digest(self, digest: Digest) -> None:
+        """Deliver the daily digest. Raises ``NotifierError`` if the channel did not accept it."""
 
     def close(self) -> None: ...
