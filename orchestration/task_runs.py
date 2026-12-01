@@ -133,14 +133,14 @@ def enqueue_run(
     raise TaskDisabledError(f"Task {task_id!r} is disabled")
 
 
-QUEUES = ("default", "research")
+QUEUES = ("default", "research", "alerts")
 
 
 def claim_next_run(conn: Connection, *, worker_instance: str, queue: str = "default") -> Claim | None:
     """Take the oldest pending run on ``queue`` and commit. None if nothing is pending there.
 
-    Each task belongs to one queue (``task_definitions.queue``), and each worker serves one, so a long
-    research calculation never holds up the SEC poll (ADR 0016).
+    Each task belongs to one queue (``task_definitions.queue``), and each worker serves one, so neither a
+    long research calculation (ADR 0016) nor a long ingestion run (ADR 0019) holds up the SEC poll.
 
     On success this session holds the task's advisory lock, taken before the run is marked
     ``running``, and the caller must release it with ``finish_run``. If another session holds the

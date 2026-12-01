@@ -11,7 +11,7 @@ M5 moves SS from SEC filings alone to events from several sources on one time mo
 - [ ] An `events` table as a common index that points at the source tables (`source`, `event_type`, `ticker`, `link_confidence`, `published_at`, `first_seen_at`, `known_at`, `payload_ref`), for watchlist events only (market-wide research data stays in separate tables); `filings` stays as it is, the Alerts list reads from `events`, and alerts and base rates are the same before and after
 - [ ] Raw payloads stored in S3 unchanged, partitioned by source and date, never overwritten; news batched hourly; XBRL stored only when its content changes
 - [ ] Daily digest to Slack at 17:30 New York time every day, weekends included, sent even on quiet days; events only, no prices, with poll and event counts; it also lists the watchlist's 8-K items 7.01 and 8.01, which are not pushed
-- [ ] ADR 0019: rate limits shared through Postgres first (SEC, Massive, and Finnhub at 60 a minute), then the alert-only worker, so two workers never exceed SEC's 10 requests a second and news work never delays the SEC poll
+- [x] ADR 0019: rate limits shared through Postgres first (SEC, Massive, and Finnhub at 60 a minute), then the alert-only worker, so two workers never exceed SEC's 10 requests a second and news work never delays the SEC poll
 - [ ] News from Finnhub, and from GlobeNewswire for watchlist companies that use it, into `events`: SimHash dedupe across sources, `known_at`, ticker linking as its own step with a confidence; one story from several sources appears once
 - [ ] Slack gets only a company's own press releases with a high-confidence ticker link, in a median under 15 minutes of publication (measured where the feed gives a precise publish time); other news shows in the app and the digest, and the Alerts list shows SEC filings and press releases by default, with other news behind a filter
 - [ ] Rules-based sentiment v1 (carried over from the prototype) as a versioned derived layer that can be recomputed from the raw payloads
@@ -41,10 +41,10 @@ M1 is built: the SEC poller every 5 minutes, filing-to-issuer links, materiality
 
 ## Architecture (stage 1)
 
-One EC2 instance runs Docker Compose with five services: `api` (FastAPI, also serves the built frontend), `scheduler`, `worker`, `research-worker` (long research calculations, so they never hold up the SEC poll; ADR 0016), `postgres`. GitHub Actions authenticates to AWS with OIDC, so no AWS keys are stored anywhere. Secrets live in SSM Parameter Store and are injected at container start.
+One EC2 instance runs Docker Compose with six services: `api` (FastAPI, also serves the built frontend), `scheduler`, `alert-worker` (only the SEC poll and the daily digest, so alerts never wait behind other work; ADR 0019), `worker`, `research-worker` (long research calculations; ADR 0016), `postgres`. Provider rate limits are token buckets in Postgres shared by every process (ADR 0019). GitHub Actions authenticates to AWS with OIDC, so no AWS keys are stored anywhere. Secrets live in SSM Parameter Store and are injected at container start.
 
 ```
-GitHub Actions ──push──► ECR ──pull──► EC2 (Docker Compose: api, scheduler, worker, research-worker, postgres)
+GitHub Actions ──push──► ECR ──pull──► EC2 (Docker Compose: api, scheduler, alert-worker, worker, research-worker, postgres)
        └──────deploy via SSM Run Command──────┘          │
                                      CloudWatch Logs ◄────┤
                                      S3 (filing archive, DB backups) ◄─┘

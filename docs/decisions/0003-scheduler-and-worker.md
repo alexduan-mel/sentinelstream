@@ -36,3 +36,7 @@ Ground rule 4 also requires that all background work go through `task_runs`, tha
 ## Update, 27 Nov 2026
 
 A second worker, `research-worker`, now serves a separate queue for long research calculations, so they never hold up the SEC poll ([ADR 0016](0016-research-worker.md)). Claiming, locks and reconciliation are unchanged.
+
+## Update, 1 Dec 2026
+
+A third worker, `alert-worker`, serves the `alerts` queue: only the SEC poll and the daily digest, so a poll never waits behind a long run on `worker`. This is the second worker foreseen above ([ADR 0019](0019-alert-worker-and-shared-rate-limits.md)). Claiming, locks and reconciliation are unchanged.

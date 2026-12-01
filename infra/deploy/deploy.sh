@@ -6,7 +6,7 @@
 #
 # Steps: ECR login → secrets from Parameter Store → prune old images → compose pull/up → /healthz must
 # report the new SHA → prune again, keeping only the new and the previous image.
-# Every app container (api, scheduler, worker, research-worker) applies pending migrations at start (image entrypoint),
+# Every app container (api, scheduler, alert-worker, worker, research-worker) applies pending migrations at start (image entrypoint),
 # and `up --wait` requires all of them to report healthy.
 # If the new version fails its health check, the previously deployed image is started again.
 set -euo pipefail

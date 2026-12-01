@@ -1,9 +1,9 @@
 # Base Compose file shared by local development and the EC2 host.
 # Run from the repo root with `docker compose up --build` (compose.yaml includes this file).
 
-# api, scheduler, worker and research-worker run the same image (ADR 0001); only the command differs. Locally each
+# api, scheduler, alert-worker, worker and research-worker run the same image (ADR 0001); only the command differs. Locally each
 # service tags its own build of it (one shared tag would make the parallel builds collide); the
-# layers come from one cache. On EC2 the prod file points all three at the same ECR image.
+# layers come from one cache. On EC2 the prod file points all of them at the same ECR image.
 x-app: &app
   build:
     context: ../..
@@ -40,7 +40,21 @@ services:
       start_interval: 2s
       retries: 3
 
-  # Claims pending task runs and executes them.
+  # Runs only the SEC poll and the daily digest, so a poll never waits behind a long run on `worker`
+  # (ADR 0019). SEC and Massive limits are shared with the other workers through Postgres.
+  alert-worker:
+    <<: *app
+    command: ["python", "-m", "orchestration.worker", "--queue", "alerts"]
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "python", "-m", "orchestration.healthcheck", "--max-age", "60"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 2s
+      retries: 3
+
+  # Claims pending task runs on the default queue (all other ingestion and onboarding) and executes them.
   worker:
     <<: *app
     command: ["python", "-m", "orchestration.worker"]
@@ -56,8 +70,8 @@ services:
       start_interval: 2s
       retries: 3
 
-  # Runs long research calculations, so they never hold up the SEC poll on `worker` (ADR 0016).
-  # It calls no data provider, so the two workers never compete for SEC's or Massive's limits.
+  # Runs long research calculations, so they never hold up other work (ADR 0016). It calls no data
+  # provider.
   research-worker:
     <<: *app
     command: ["python", "-m", "orchestration.worker", "--queue", "research"]

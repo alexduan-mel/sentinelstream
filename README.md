@@ -37,11 +37,13 @@ flowchart LR
   subgraph ec2[EC2 t4g.small · Docker Compose]
     api[api<br/>FastAPI + built React UI]
     sched[scheduler<br/>enqueues due runs]
-    worker[worker<br/>claims and runs tasks]
+    alertw[alert-worker<br/>SEC poll and daily digest]
+    worker[worker<br/>other ingestion, onboarding]
     research[research-worker<br/>base-rate calculations]
     pg[(Postgres 16<br/>on EBS volume)]
     api --> pg
     sched --> pg
+    alertw --> pg
     worker --> pg
     research --> pg
   end
@@ -49,14 +51,15 @@ flowchart LR
   ecr -->|pull| ec2
   ssm[(SSM Parameter Store<br/>secrets)] -->|env at deploy time| ec2
   ec2 -->|container logs| cw[CloudWatch Logs<br/>+ task_run_failed alarm]
-  worker -->|rate-limited, Retry-After| sec[SEC EDGAR<br/>filings, Form 4 XML, XBRL]
+  alertw -->|shared rate limit, Retry-After| sec[SEC EDGAR<br/>filings, Form 4 XML, XBRL]
+  worker -->|shared rate limit| sec
   worker --> massive[Massive<br/>daily bars, market-wide bars,<br/>splits, ticker details]
-  worker -->|high filings, once each| slack[Slack webhook]
+  alertw -->|high filings once each,<br/>daily digest| slack[Slack webhook]
   api -->|check a ticker before adding it| sec
   you([Investor]) -->|SSM port forward| api
 ```
 
-- **All background work goes through `task_runs`** ([ADR 0003](docs/decisions/0003-scheduler-and-worker.md)). The scheduler only enqueues. The worker claims runs with `FOR UPDATE SKIP LOCKED` and holds a per-task advisory lock, so an overlapping run ends `skipped`. The "Run now" button and the CLI insert the same `pending` rows, and the API answers 202.
+- **All background work goes through `task_runs`** ([ADR 0003](docs/decisions/0003-scheduler-and-worker.md)). The scheduler only enqueues. Each worker serves one queue: `alert-worker` runs only the SEC poll and the daily digest, so a poll never waits behind a long backfill on `worker` ([ADR 0019](docs/decisions/0019-alert-worker-and-shared-rate-limits.md)), and `research-worker` runs long calculations. A worker claims runs with `FOR UPDATE SKIP LOCKED` and holds a per-task advisory lock, so an overlapping run ends `skipped`. The "Run now" button and the CLI insert the same `pending` rows, and the API answers 202.
 - **Every fact row carries `known_at`,** the time it became public: EDGAR acceptance for filings, the 16:00 ET close for daily bars. Writes upsert on stable business keys, so every job is safe to rerun ([ADR 0002](docs/decisions/0002-baseline-data-model.md), [ADR 0004](docs/decisions/0004-sec-filings-ingestion.md), [ADR 0006](docs/decisions/0006-edgar-acceptance-time-is-utc.md)). Research code reads facts only through one as-of reader, which returns rows with `known_at` strictly before the study's date; tests prove it never looks ahead ([ADR 0011](docs/decisions/0011-as-of-data-access.md)).
 - **Market-wide prices for research** ([ADR 0012](docs/decisions/0012-market-wide-daily-bars.md)). One request per trading day loads every US stock's daily bar, as traded rather than split-adjusted, including stocks that later delist. Two years are backfilled a few days per run, oldest first, so the worker never holds up the 5-minute SEC poll.
 - **Splits are data, not guesses** ([ADR 0013](docs/decisions/0013-stock-splits.md)). A daily job loads every US stock split. Research uses them to compare as-traded prices across a split, and when a watchlist ticker splits, the job queues a re-fetch of its split-adjusted history.
@@ -97,17 +100,17 @@ Requires Docker, [uv](https://docs.astral.sh/uv/) and Node 22.
 
 ```sh
 cp .env.example .env             # then set AUTH_SESSION_SECRET and AUTH_ADMIN_PASSWORD
-docker compose up --build        # Postgres 16, then api (web UI on http://127.0.0.1:8000), scheduler, worker and research-worker
+docker compose up --build        # Postgres 16, then api (web UI on http://127.0.0.1:8000), scheduler, alert-worker, worker and research-worker
 curl http://127.0.0.1:8000/healthz
 ```
 
 Open http://127.0.0.1:8000 and sign in as `admin` with `AUTH_ADMIN_PASSWORD`. The first login stores a hash of that password. Ingestion runs need `SEC_USER_AGENT` (an application name and a contact email, as SEC requires) and `MASSIVE_API_KEY`. Without them a run fails with a clear configuration error. High alerts go to Slack through `SLACK_WEBHOOK_URL`; while it is empty, a poll with an alert to send ends `partial` and the alert waits. On EC2 all of these settings come from Parameter Store, and they are read at deploy time.
 
-Background work goes through `task_runs` ([ADR 0003](docs/decisions/0003-scheduler-and-worker.md)): the `scheduler` enqueues due tasks as pending runs, and the `worker` claims and executes them. Adding a ticker (`POST /api/instruments`) queues `onboard_tickers`, which ties it to its SEC issuer and loads two years of filings, daily prices and XBRL facts before marking it ready ([ADR 0010](docs/decisions/0010-ticker-onboarding.md)). After that, `refresh_xbrl_facts` loads the XBRL facts of each new 10-Q, 10-K or 20-F within the hour ([ADR 0021](docs/decisions/0021-xbrl-refresh.md)). `extract_10k_sections` reads risk factors (Item 1A) and MD&A (Item 7) from each company's two latest 10-Ks as numbered paragraphs ([ADR 0022](docs/decisions/0022-10k-sections.md)). `diff_10k_sections` then finds the paragraphs added, removed and changed since the year before ([ADR 0023](docs/decisions/0023-10k-year-over-year-diff.md)). `summarize_10k_changes` has Claude write a few points on the most significant changes, each citing the changes it rests on; points without a valid citation are rejected ([ADR 0024](docs/decisions/0024-10k-change-summaries.md)). It needs `ANTHROPIC_API_KEY`. The jobs keep each response they parse, unchanged, and `archive_raw_payloads` moves those copies to the S3 data bucket every hour, one object per source, kind and hour; it needs `DATA_BUCKET` ([ADR 0030](docs/decisions/0030-raw-payload-layer.md)). At 17:30 New York time every day, `send_daily_digest` posts one Slack message to the alerts channel: the watchlist's high filings, the 8-K items 7.01 and 8.01 that were not pushed, a count of everything else, and how the SEC poll ran. It is sent even on a quiet day, so silence in the channel means something stopped ([ADR 0031](docs/decisions/0031-daily-digest.md)). Queue a run with **Run now** on the Tasks page, or from the command line:
+Background work goes through `task_runs` ([ADR 0003](docs/decisions/0003-scheduler-and-worker.md)): the `scheduler` enqueues due tasks as pending runs, and the worker serving each task's queue claims and executes them: `alert-worker` for the SEC poll and the digest, `research-worker` for base rates and 10-K text work, `worker` for the rest. Adding a ticker (`POST /api/instruments`) queues `onboard_tickers`, which ties it to its SEC issuer and loads two years of filings, daily prices and XBRL facts before marking it ready ([ADR 0010](docs/decisions/0010-ticker-onboarding.md)). After that, `refresh_xbrl_facts` loads the XBRL facts of each new 10-Q, 10-K or 20-F within the hour ([ADR 0021](docs/decisions/0021-xbrl-refresh.md)). `extract_10k_sections` reads risk factors (Item 1A) and MD&A (Item 7) from each company's two latest 10-Ks as numbered paragraphs ([ADR 0022](docs/decisions/0022-10k-sections.md)). `diff_10k_sections` then finds the paragraphs added, removed and changed since the year before ([ADR 0023](docs/decisions/0023-10k-year-over-year-diff.md)). `summarize_10k_changes` has Claude write a few points on the most significant changes, each citing the changes it rests on; points without a valid citation are rejected ([ADR 0024](docs/decisions/0024-10k-change-summaries.md)). It needs `ANTHROPIC_API_KEY`. The jobs keep each response they parse, unchanged, and `archive_raw_payloads` moves those copies to the S3 data bucket every hour, one object per source, kind and hour; it needs `DATA_BUCKET` ([ADR 0030](docs/decisions/0030-raw-payload-layer.md)). At 17:30 New York time every day, `send_daily_digest` posts one Slack message to the alerts channel: the watchlist's high filings, the 8-K items 7.01 and 8.01 that were not pushed, a count of everything else, and how the SEC poll ran. It is sent even on a quiet day, so silence in the channel means something stopped ([ADR 0031](docs/decisions/0031-daily-digest.md)). Queue a run with **Run now** on the Tasks page, or from the command line:
 
 ```sh
 docker compose exec worker python -m orchestration.enqueue ingest_sec_filings   # prints the run id
-docker compose logs -f worker
+docker compose logs -f alert-worker   # the poll runs here; other tasks log in worker or research-worker
 ```
 
 The Journal records the owner's own decisions (Opened, Added, Trimmed, Closed or Pass) with a thesis, optionally the alert it came from, and for a real trade its day, price and shares. It is an append-only ledger: the time comes from the server, a trade price is checked against that day's range, and an entry is never edited, only corrected or withdrawn by a later row (`GET`/`POST /api/journal`, `POST /api/journal/{id}/corrections`; [ADR 0025](docs/decisions/0025-journal-ledger.md)). Log one from the Journal tab, or with "Log a decision" on an alert's page. Each entry is scored from its trade price, or the first close after it was logged, against QQQ and SPY over the same days, worked out from stored prices on each request ([ADR 0026](docs/decisions/0026-journal-scores.md)). Its return is split into the part QQQ's moves explain (beta times QQQ's return) and the rest, alpha, from a regression of its daily returns once it has 20 of them ([ADR 0027](docs/decisions/0027-journal-alpha-beta.md)). The Journal page shows each entry's return, vs QQQ, alpha, beta and whether the call was right, a record of all calls together, and a "my money" view of the positions logged with share counts against the same dollars in QQQ ([ADR 0028](docs/decisions/0028-journal-money-view.md)).

@@ -18,7 +18,7 @@ from orchestration.task_runs import (
 )
 
 TASK = "ingest_prices"
-OTHER_TASK = "ingest_sec_filings"
+OTHER_TASK = "ingest_splits"
 
 
 def _enqueue(conn, task_id: str = TASK, **kwargs) -> int:

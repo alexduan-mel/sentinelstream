@@ -9,7 +9,7 @@ x-cloudwatch-logs: &cloudwatch-logs
     awslogs-group: /sentinelstream/app
     tag: "{{.Name}}"
 
-# api, scheduler, worker and research-worker: the same ECR image and settings.
+# api, scheduler, alert-worker, worker and research-worker: the same ECR image and settings.
 x-app: &app
   image: ${SENTINELSTREAM_IMAGE:?set by deploy.sh}
   env_file:
@@ -23,6 +23,7 @@ x-app: &app
 services:
   api: *app
   scheduler: *app
+  alert-worker: *app
   worker: *app
   research-worker: *app
 

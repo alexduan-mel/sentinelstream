@@ -5,8 +5,9 @@ scheduler only enqueues and this separate service executes (ADR 0003). Each clai
 task's advisory lock on the worker's control connection until it finishes, which is how the
 scheduler's reconciliation tells a live run from one whose worker died.
 
-Run with ``python -m orchestration.worker [--queue default|research]``. Each worker serves one queue:
-``default`` for ingestion, alerts and onboarding, ``research`` for long calculations (ADR 0016).
+Run with ``python -m orchestration.worker [--queue default|research|alerts]``. Each worker serves one
+queue: ``alerts`` for the SEC poll and the daily digest (ADR 0019), ``default`` for other ingestion and
+onboarding, ``research`` for long calculations (ADR 0016).
 """
 
 from __future__ import annotations
