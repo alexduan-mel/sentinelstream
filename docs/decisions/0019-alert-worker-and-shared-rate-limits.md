@@ -1,6 +1,6 @@
 # 0019: An alert-only worker, and rate limits shared through Postgres
 
-Status: accepted, 29 Nov 2026 (proposed 27 Nov 2026). Built at the start of M5 week 2; Finnhub gets its own shared limit (60 requests a minute) beside SEC's and Massive's. Step 1 (shared buckets, migrations 029 and 030) and step 2 (alert worker, migration 031) built 1 Dec 2026, when week 2 started early. The daily digest ([ADR 0031](0031-daily-digest.md)), added after this ADR, also runs on the alert worker (see the table below).
+Status: accepted, 29 Nov 2026 (proposed 27 Nov 2026). Built at the start of M5 week 2; Finnhub gets its own shared limit (60 requests a minute) beside SEC's and Massive's. Steps 1 (shared buckets, migrations 029 and 030), 2 (alert worker, migration 031) and 3 (bigger runs) built 1 Dec 2026, when week 2 started early. The daily digest ([ADR 0031](0031-daily-digest.md)), added after this ADR, also runs on the alert worker (see the table below).
 
 ## Context
 
@@ -90,8 +90,10 @@ SEC's average stays at today's 5 a second; Massive's drops from 5 to 3.75 a minu
 
 With alerts on their own worker, background tasks no longer need to stay short:
 
-- **Market-wide bars:** more days per run, held to 5 a minute by the shared bucket.
-- **Market-wide 8-Ks:** more companies per run.
+- **Market-wide bars:** more days per run, held under 5 a minute by the shared bucket. Set to 25 days (was 5), at most about 7 minutes.
+- **Market-wide 8-Ks:** more companies per run. Set to 600 (was 150), about 2 to 4 minutes.
+
+Each run still ends before its next one is due 10 minutes later, so runs don't pile up, and other tasks on `default` (prices, onboarding) wait at most a few minutes.
 
 The new sizes are set in the last PR, after the bucket is live.
 

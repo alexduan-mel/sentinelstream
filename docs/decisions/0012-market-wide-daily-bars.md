@@ -25,6 +25,8 @@ Checked against the live API on 27 Nov 2026, with the free plan:
 
 **Loading, so the SEC poll keeps its timing.** The worker runs one job at a time. Each run fetches at most 5 days (`max_days` in the payload overrides this), about a minute at the rate limit, and the task runs every 10 minutes. That delays a 5-minute SEC poll by about a minute at most, well inside the 10-minute alert target. Days go oldest first, because they are the next to drop out of the plan's history. About 500 trading days take about 17 hours once. After that, a run makes no request until a new session closes.
 
+*Update, 1 Dec 2026:* the SEC poll now runs on its own worker, so this task no longer needs to stay short ([ADR 0019](0019-alert-worker-and-shared-rate-limits.md)). A run fetches at most 25 days, about 7 minutes at the shared Massive limit (3.75 a minute), and still ends before the next one is due. 500 days take about 2.2 hours.
+
 **A day is stored whole or not at all.** Its bars and its `market_bar_days` row are written in one transaction. What a fetched day becomes:
 
 | Massive's answer | Recorded as | Asked again? |

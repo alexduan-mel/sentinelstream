@@ -236,3 +236,28 @@ def test_clients_use_the_shared_buckets_by_default() -> None:
     with MassiveClient("key", transport=transport) as massive:
         assert massive._pacer is shared_bucket("massive")
     assert shared_bucket("sec") is not shared_bucket("massive")
+
+
+def test_default_run_sizes_end_before_the_next_run_is_due(connect_app_db) -> None:
+    """Background runs may be long now (ADR 0019 step 3), but not so long that they pile up."""
+    from ingestion import market_8k, market_bars
+
+    conn = connect_app_db()
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT name, capacity, refill_per_second FROM rate_buckets")
+        buckets = {name: (capacity, refill) for name, capacity, refill in cursor.fetchall()}
+        cursor.execute(
+            "SELECT task_id, interval_minutes * 60 FROM task_definitions WHERE task_id IN (%s, %s)",
+            (market_bars.TASK_ID, market_8k.TASK_ID),
+        )
+        interval_seconds = dict(cursor.fetchall())
+
+    # Market-wide bars: one Massive request per day.
+    capacity, refill = buckets["massive"]
+    bars_seconds = (market_bars.DEFAULT_MAX_DAYS - capacity) / refill
+    assert bars_seconds <= 0.75 * interval_seconds[market_bars.TASK_ID]
+
+    # Market-wide 8-Ks: one index file, then at most two SEC requests a company (an older page).
+    capacity, refill = buckets["sec"]
+    eight_k_seconds = (1 + 2 * market_8k.DEFAULT_MAX_ISSUERS - capacity) / refill
+    assert eight_k_seconds <= 0.5 * interval_seconds[market_8k.TASK_ID]

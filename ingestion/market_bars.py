@@ -6,9 +6,10 @@ history) to the latest session Massive serves, which is the latest one whose day
 York. It fetches the days not recorded in ``market_bar_days``:
 
 * **Oldest first.** The plan's history drops its oldest day each day, so those go first.
-* **A few days per run** (``max_days``, default 5, about a minute at 5 requests a minute). The
-  worker runs one job at a time, so a long run would hold up the 5-minute SEC poll. The task runs
-  every 10 minutes; once history is complete a run makes no request until another trading day has ended.
+* **Up to 25 days per run** (``max_days``), at most about 7 minutes at the shared Massive limit
+  (3.75 requests a minute, ADR 0019), so a run ends before the next one is due 10 minutes later. The
+  SEC poll runs on its own worker, so it never waits behind this. Once history is complete a run
+  makes no request until another trading day has ended.
 * **A day is stored whole or not at all,** bars and its ``market_bar_days`` row in one transaction.
   A rerun of a stored day overwrites its rows, so reruns never duplicate.
 
@@ -44,7 +45,7 @@ LOGGER = logging.getLogger(__name__)
 
 TASK_ID = "ingest_market_bars"
 HISTORY_YEARS = 2
-DEFAULT_MAX_DAYS = 5
+DEFAULT_MAX_DAYS = 25
 SETTLE_DAYS = 3
 
 

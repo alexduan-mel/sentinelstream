@@ -1,13 +1,14 @@
 """``ingest_market_8k``: every 8-K filed in the last two years, with items and acceptance time (ADR 0017).
 
-Each run does two steps, small enough that the default worker is free again within about 40 seconds:
+Each run does two steps, at most a few minutes at the shared SEC limit, so a run ends before the next
+one is due 10 minutes later (the SEC poll runs on its own worker, ADR 0019):
 
 1. **Index.** It reads at most one quarter of EDGAR's full index (``form.idx``): the oldest quarter
    not read yet, otherwise one not yet complete whose last read is over ``INDEX_REFRESH_HOURS`` old.
    Every 8-K and 8-K/A line adds its filer to ``market_issuers``, or moves the filer's
    ``latest_8k_date`` forward. A quarter is complete once read more than ``INDEX_SETTLE_DAYS`` after
    it ended.
-2. **Submissions.** For up to ``max_issuers`` companies (default 150) whose latest 8-K is dated after
+2. **Submissions.** For up to ``max_issuers`` companies (default 600) whose latest 8-K is dated after
    ``covered_through`` and before today, it reads the submissions record, plus older pages when the
    recent block does not reach back two years. It stores every 8-K and 8-K/A dated in the window
    and the company's name, tickers, exchanges and industry code. ``covered_through`` becomes the day
@@ -40,7 +41,7 @@ LOGGER = logging.getLogger(__name__)
 
 TASK_ID = "ingest_market_8k"
 FORMS = ("8-K", "8-K/A")
-DEFAULT_MAX_ISSUERS = 150
+DEFAULT_MAX_ISSUERS = 600
 INDEX_REFRESH_HOURS = 20
 INDEX_SETTLE_DAYS = 3
 
