@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { US_EASTERN, zoneLabel } from "../lib/time";
 import { useTimeZone, type ZoneChoice } from "../lib/timeZone";
+import { useNarrow } from "../lib/useNarrow";
 
 /** Only pages that exist get a tab (DESIGN.md: hide what is unfinished). */
 export const NAV_ITEMS = [
@@ -66,14 +67,22 @@ export function TopBar({ username }: { username: string }) {
   const navigate = useNavigate();
   const location = useLocation();
   const active = activeNavKey(location.pathname);
+  const narrow = useNarrow();
 
+  // On a phone the five tabs don't fit beside the name and the user menu, so they take a row of
+  // their own under them, closer together; the name never wraps.
   return (
-    <Layout.Header className="flex items-center gap-32 border-0 border-b border-solid border-border-default">
-      <Typography.Text strong className="!text-section-title">
+    <Layout.Header
+      className={`flex items-center border-0 border-b border-solid border-border-default ${
+        narrow ? "sentinel-top-bar-narrow flex-wrap gap-x-16" : "gap-32"
+      }`}
+    >
+      <Typography.Text strong className="shrink-0 whitespace-nowrap !text-section-title">
         SentinelStream
       </Typography.Text>
       <Tabs
-        className="sentinel-nav-tabs flex-1"
+        className={`sentinel-nav-tabs min-w-0 ${narrow ? "order-last w-full" : "flex-1"}`}
+        tabBarGutter={narrow ? 16 : undefined}
         activeKey={active}
         items={NAV_ITEMS}
         // onTabClick, not onChange: onChange skips a click on the tab that is already selected.
@@ -84,6 +93,7 @@ export function TopBar({ username }: { username: string }) {
           else if (target) navigate(target.to, { replace: target.replace });
         }}
       />
+      {narrow && <span className="flex-1" />}
       <ZoneToggle />
       <Dropdown
         trigger={["click"]}

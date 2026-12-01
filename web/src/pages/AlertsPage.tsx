@@ -39,6 +39,7 @@ import { EMPTY, Timestamp } from "../components/Timestamp";
 import { AlertDetail, clearDetailCache } from "./AlertDetail";
 import { dayHeading, dayKey, formatClock, formatRelative, zoneLabel } from "../lib/time";
 import { useTimeZone } from "../lib/timeZone";
+import { useNarrow } from "../lib/useNarrow";
 
 export const FILINGS_PAGE_SIZE = 50;
 /** How often the poll line re-reads the SEC poller's schedule. */
@@ -254,19 +255,6 @@ export function clearListCache(): void {
   listCache.clear();
 }
 
-/** Below this width the reading pane takes the whole screen instead of sitting beside the list. */
-const NARROW_PX = 768;
-
-function useNarrow(): boolean {
-  const [narrow, setNarrow] = useState(() => window.innerWidth < NARROW_PX);
-  useEffect(() => {
-    const onResize = () => setNarrow(window.innerWidth < NARROW_PX);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-  return narrow;
-}
-
 /** Arrow keys and Esc belong to whatever is being typed in, not to the list. */
 function typingIn(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -318,6 +306,47 @@ function CompactRow({
         {formatClock(filing.accepted_at, undefined, zone).text}
       </div>
     </button>
+  );
+}
+
+/**
+ * One filing in the phone list: who and what, the first line of its description, then when and the
+ * Materiality · Slack cell. The table's seven columns don't fit a phone; this keeps what a reader
+ * scans for and leaves the rest to the detail, which takes the screen when tapped.
+ */
+function PhoneRow({ filing, onOpen }: { filing: Filing; onOpen: () => void }) {
+  const { zone } = useTimeZone();
+  const who = filing.tickers.join(", ") || `CIK ${filing.cik}`;
+  const first = filing.items.length > 0 ? itemLabel(filing.items[0]) : filing.description[0];
+  const more = filing.items.length > 1 ? ` +${filing.items.length - 1} more` : "";
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onOpen();
+        }
+      }}
+      aria-label={`${who} ${filing.form_type}, accepted ${formatClock(filing.accepted_at, undefined, zone).text}`}
+      className="cursor-pointer border-0 border-b border-solid border-b-border-default px-8 py-8 hover:bg-bg-elevated"
+    >
+      <div className="font-medium text-text-primary">{`${who} · ${formLabel(filing.form_type)}`}</div>
+      {first && (
+        <div className="truncate text-text-secondary">
+          {first}
+          {more && <span className="text-text-muted">{more}</span>}
+        </div>
+      )}
+      <div className="mt-4 flex flex-wrap items-center gap-x-8 text-secondary">
+        <span className="text-text-muted">
+          {formatClock(filing.accepted_at, undefined, zone).text}
+        </span>
+        <AlertCell filing={filing} />
+      </div>
+    </div>
   );
 }
 
@@ -675,7 +704,7 @@ export function AlertsPage() {
           />
           <DatePicker.RangePicker
             allowEmpty={[true, true]}
-            className="w-[370px]"
+            className="w-full sm:w-[370px]"
             placeholder={[`Accepted from (${zone})`, `Accepted to (${zone})`]}
             value={
               range ? [range[0] ? dayjs(range[0]) : null, range[1] ? dayjs(range[1]) : null] : null
@@ -707,32 +736,64 @@ export function AlertsPage() {
         <LoadError message={filings.error} onRetry={() => void loadFilings(true)} />
       ) : (
         <div>
-          <Table<Row>
-            rowKey={(row) => (isDay(row) ? `day-${row.day}` : row.accession_no)}
-            onRow={(row) =>
-              isDay(row)
-                ? { className: "sentinel-day-row" }
-                : {
-                    className: "cursor-pointer",
-                    onClick: () => {
-                      // Selecting text in a row (to copy a reason, say) is not a request to open it.
-                      if (window.getSelection()?.toString()) return;
-                      open(row.accession_no);
+          {narrow ? (
+            filings.loading && filings.data === null ? (
+              <Muted>Loading…</Muted>
+            ) : rows.length === 0 ? (
+              <Muted>{filtered ? "No filings match these filters" : "No High filings yet"}</Muted>
+            ) : (
+              <section
+                aria-label="Filings"
+                className="border-0 border-t border-solid border-border-default"
+              >
+                {rows.map((row) =>
+                  isDay(row) ? (
+                    <div
+                      key={`day-${row.day}`}
+                      className="border-0 border-b border-solid border-b-border-default bg-bg-surface px-8 py-4"
+                    >
+                      <DayHeading label={row.label} />
+                    </div>
+                  ) : (
+                    <PhoneRow
+                      key={row.accession_no}
+                      filing={row}
+                      onOpen={() => open(row.accession_no)}
+                    />
+                  )
+                )}
+              </section>
+            )
+          ) : (
+            <Table<Row>
+              rowKey={(row) => (isDay(row) ? `day-${row.day}` : row.accession_no)}
+              onRow={(row) =>
+                isDay(row)
+                  ? { className: "sentinel-day-row" }
+                  : {
+                      className: "cursor-pointer",
+                      onClick: () => {
+                        // Selecting text in a row (to copy a reason, say) is not a request to open it.
+                        if (window.getSelection()?.toString()) return;
+                        open(row.accession_no);
+                      }
                     }
-                  }
-            }
-            size="small"
-            tableLayout="fixed"
-            columns={columns}
-            dataSource={rows}
-            loading={filings.loading && filings.data === null}
-            pagination={false}
-            locale={{
-              emptyText: (
-                <Muted>{filtered ? "No filings match these filters" : "No High filings yet"}</Muted>
-              )
-            }}
-          />
+              }
+              size="small"
+              tableLayout="fixed"
+              columns={columns}
+              dataSource={rows}
+              loading={filings.loading && filings.data === null}
+              pagination={false}
+              locale={{
+                emptyText: (
+                  <Muted>
+                    {filtered ? "No filings match these filters" : "No High filings yet"}
+                  </Muted>
+                )
+              }}
+            />
+          )}
           {total > FILINGS_PAGE_SIZE && (
             <Pagination
               className="!mt-16 flex justify-end"

@@ -41,9 +41,10 @@ Nothing is smaller than 12px.
 
 - Control height 28px (small 24px, large 32px). Table rows about 32px.
 - Border radius 2px everywhere, including tags and buttons.
-- 8px spacing grid, 4px inside tables and tags. Page padding 24px.
+- 8px spacing grid, 4px inside tables and tags. Page padding 24px (16px below 640px wide).
 - No shadows. Depth comes from 1px borders and the three background steps in `tokens.json`.
 - Reference width 1440px. Content spans the full width, except the sign-in form.
+- **Phones** (below 768px wide), mainly for opening an alert from a Slack link: the page never scrolls sideways. The top bar takes two rows (the wordmark, which never wraps, with the zone toggle and user menu, then the five tabs, closer together). A table wider than the screen scrolls sideways inside its own box, with its columns sized to their content so none is squeezed away. The Alerts list becomes a stack of rows (see Alerts).
 
 **Changes needed in code** (current values → spec):
 
@@ -83,6 +84,7 @@ Built in M1 except Alert detail. **Description** says what every filing is, in p
 Data: `filings` plus the M1 materiality and notification records.
 
 - One table, newest first, never grouped by company or materiality: Accepted · Ticker · Form · Description (e.g. "Item 5.02 · Departure of directors or officers", "Open-market purchase 12,400 sh") · Materiality · Slack (`High` amber with its Slack status, `Low` neutral) · "SEC ↗" link to the filing.
+- **On a phone** the table becomes a stack of rows under the same day headings: "NVDA · 8-K"; the first line of the Description, with "+2 more" for further 8-K items; then the clock time and the Materiality · Slack cell. Tapping a row opens the detail full screen.
 - **Day headings:** a row spanning the table starts each calendar day in the zone shown ("Today · Mon, Nov 30", "Yesterday · Sun, Nov 29", "Wed, Nov 25", with the year when it isn't this year), on the surface background and not clickable. Accepted then shows the clock time only ("16:10 ET", with "8m ago" today); hovering still gives the date and time in the other zone. Pagination sits under the table, since the headings are extra rows.
 - **Company chips** above the filters: "All companies", then one chip per watchlist company. A click turns a company on or off, so one click narrows the list to it, and several can be on; "All companies" turns them all off. A ticker in the address that is no longer on the watchlist keeps its chip, so it can be turned off.
 - One filter row under the chips: materiality Segmented (High / Low / All), form type select, date range.

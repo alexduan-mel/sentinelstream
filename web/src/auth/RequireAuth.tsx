@@ -32,7 +32,8 @@ export function RequireAuth() {
     <TimeZoneProvider>
       <Layout className="min-h-screen">
         <TopBar username={state.user.username} />
-        <Layout.Content className="p-24">
+        {/* 16px at the sides on a phone, 24px from 640px up (DESIGN.md, Layout). */}
+        <Layout.Content className="min-w-0 p-16 sm:p-24">
           <Outlet />
         </Layout.Content>
       </Layout>
