@@ -465,6 +465,53 @@ def test_history_for_a_new_issuer_is_still_news_for_one_already_watched(connect_
     assert links[(SHARED["accessionNumber"], NBIS_CIK)] == (False, second.id)
 
 
+def _events(conn) -> dict[tuple[str, str], tuple[bool, int | None]]:
+    """Each event by (accession number, ticker), checking it copies its link and filing as ADR 0029 says."""
+    with conn.cursor() as cursor:
+        cursor.execute("""
+            SELECT e.payload_ref, e.ticker, e.is_backfill, e.task_run_id,
+                   (e.source, e.event_type, e.link_confidence) = ('sec', 'sec_filing', 1.00)
+                   AND e.published_at = f.accepted_at AND e.known_at = f.accepted_at
+                   AND e.first_seen_at = l.first_seen_at AND e.is_backfill = l.is_backfill
+            FROM events e
+            JOIN filings f ON f.accession_no = e.payload_ref
+            JOIN instruments i ON i.symbol = e.ticker
+            JOIN filing_issuers l ON l.accession_no = e.payload_ref AND l.cik = i.cik
+            """)
+        rows = cursor.fetchall()
+        cursor.execute("SELECT count(*) FROM events")
+        total = cursor.fetchone()[0]
+    conn.rollback()
+    assert total == len(rows) and all(row[4] for row in rows)
+    return {(row[0], row[1]): (row[2], row[3]) for row in rows}
+
+
+def test_each_link_gets_its_event_once(connect_app_db) -> None:
+    conn = connect_app_db()
+    _watch(conn)
+    fake = FakeSec()
+    first = _run(conn)
+    ingest_sec_filings(first, conn, sec=fake.client())
+    _list_shared(fake)
+    second = _run(conn)
+    ingest_sec_filings(second, conn, sec=fake.client())
+
+    # One event per link, under the watchlist ticker for its CIK, with the link's flag and run.
+    tickers = {NVDA_CIK: "NVDA", NBIS_CIK: "NBIS"}
+    expected = {(accession, tickers[cik]): link for (accession, cik), link in _links(conn).items()}
+    events = _events(conn)
+    assert events == expected and len(events) == 7
+    assert events[(SHARED["accessionNumber"], "NBIS")] == (False, second.id)
+    assert events[("0001045810-26-000101", "NVDA")] == (True, first.id)
+
+    # A rerun adds nothing, and a link that lost its event gets it back on the next poll.
+    with conn.cursor() as cursor:
+        cursor.execute("DELETE FROM events WHERE payload_ref = %s AND ticker = 'NBIS'", (SHARED["accessionNumber"],))
+    conn.commit()
+    ingest_sec_filings(_run(conn), conn, sec=fake.client())
+    assert _events(conn) == expected
+
+
 def test_an_old_filing_found_under_a_second_issuer_is_linked_as_history(connect_app_db) -> None:
     conn = connect_app_db()
     _watch(conn)
