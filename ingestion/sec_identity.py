@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from ingestion.raw import RawResponse
 from ingestion.sec_client import SecClient
 
 # Most recent form of each kind decides; the order of the groups is the order of precedence.
@@ -72,10 +73,13 @@ def detect_filer_type(submissions: dict[str, Any]) -> str | None:
     return None
 
 
-def resolve_issuer(symbol: str, ticker_map: list[dict[str, Any]], sec: SecClient) -> tuple[Issuer, dict[str, Any]]:
+def resolve_issuer(
+    symbol: str, ticker_map: list[dict[str, Any]], sec: SecClient
+) -> tuple[Issuer, dict[str, Any], RawResponse]:
     """Find ``symbol`` in SEC's ticker map and confirm it against the issuer's submissions record.
 
-    Returns the issuer and the submissions record it was confirmed against, so the caller can reuse it.
+    Returns the issuer and the submissions record it was confirmed against, parsed and as received,
+    so the caller can reuse it and keep it (ADR 0030).
     """
     matches = [row for row in ticker_map if str(row.get("ticker", "")).upper() == symbol]
     ciks = {int(row["cik"]) for row in matches}
@@ -85,7 +89,7 @@ def resolve_issuer(symbol: str, ticker_map: list[dict[str, Any]], sec: SecClient
         raise IdentityError(f"{symbol} maps to several CIKs in SEC's ticker map: {sorted(ciks)}")
     cik = f"{ciks.pop():010d}"
 
-    submissions = sec.submissions(cik)
+    submissions, raw = sec.submissions_raw(cik)
     tickers = [str(value).upper() for value in submissions.get("tickers") or []]
     if symbol not in tickers:
         raise IdentityError(f"SEC submissions for CIK {cik} do not list {symbol}")
@@ -103,4 +107,4 @@ def resolve_issuer(symbol: str, ticker_map: list[dict[str, Any]], sec: SecClient
         exchange=(str(matches[0].get("exchange") or "").strip() or None),
         filer_type=detect_filer_type(submissions),
     )
-    return issuer, submissions
+    return issuer, submissions, raw

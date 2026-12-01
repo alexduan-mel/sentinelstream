@@ -204,12 +204,17 @@ class SecClient:
 
         A page holds the same columns as the record's ``recent`` block, at its top level.
         """
+        return self.submissions_page_raw(name)[0]
+
+    def submissions_page_raw(self, name: str) -> tuple[dict[str, Any], RawResponse]:
+        """:meth:`submissions_page`, with the response as received."""
         if not _SUBMISSIONS_PAGE.match(name):
             raise ValueError(f"not a submissions page name: {name!r}")
-        payload = self.get_json(SUBMISSIONS_PAGE_URL.format(name=name))
+        raw = self._get_raw(SUBMISSIONS_PAGE_URL.format(name=name))
+        payload = self._json(raw)
         if not isinstance(payload, dict):
             raise SecError(f"SEC submissions page {name} has an unexpected shape")
-        return payload
+        return payload, raw
 
     def company_facts(self, cik: str) -> dict[str, Any] | None:
         """Every XBRL fact the issuer has filed, by taxonomy and concept; None if it has filed none."""

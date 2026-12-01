@@ -237,7 +237,7 @@ def test_resolve_issuer_confirms_against_submissions() -> None:
     fake = FakeSec()
     with fake.client() as client:
         rows = client.ticker_map()
-        issuer, submissions = resolve_issuer("NBIS", rows, client)
+        issuer, submissions, raw = resolve_issuer("NBIS", rows, client)
         assert (issuer.cik, issuer.name, issuer.exchange, issuer.filer_type) == (
             NBIS_CIK,
             "Nebius Group N.V.",
@@ -245,6 +245,7 @@ def test_resolve_issuer_confirms_against_submissions() -> None:
             "foreign_private",
         )
         assert submissions["name"] == "Nebius Group N.V."
+        assert raw.url == f"https://data.sec.gov/submissions/CIK{NBIS_CIK}.json" and b"Nebius" in raw.body
         with pytest.raises(IdentityError, match="not in SEC's ticker map"):
             resolve_issuer("SPCX", rows, client)
         with pytest.raises(IdentityError, match="files as a fund"):
@@ -264,7 +265,7 @@ def test_a_new_issuer_labelled_other_resolves() -> None:
     )
     rows = [{"cik": 1234568, "name": "Example Software, PBC", "ticker": "EXSW", "exchange": "Nasdaq"}]
     with fake.client() as client:
-        issuer, _ = resolve_issuer("EXSW", rows, client)
+        issuer, _, _ = resolve_issuer("EXSW", rows, client)
     assert (issuer.cik, issuer.filer_type) == ("0001234568", "domestic")
 
 
