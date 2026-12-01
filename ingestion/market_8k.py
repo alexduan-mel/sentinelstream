@@ -99,8 +99,16 @@ def _index_to_read(conn: Connection, quarters: list[str], now: datetime) -> str 
 
 
 def store_index(
-    conn: Connection, quarter: str, latest: dict[str, tuple[str, date]], *, complete: bool, task_run_id: int
+    conn: Connection,
+    quarter: str,
+    latest: dict[str, tuple[str, date]],
+    *,
+    complete: bool,
+    task_run_id: int,
+    fetched_at: datetime,
 ) -> None:
+    """Record the quarter's index. ``fetched_at`` is the run's own clock, the one ``_index_to_read``
+    compares against: the database's NOW() would mix two clocks."""
     with conn.cursor() as cursor:
         if latest:
             execute_values(
@@ -116,12 +124,13 @@ def store_index(
             )
         cursor.execute(
             """
-            INSERT INTO edgar_index_quarters (quarter, eight_k_count, complete, task_run_id) VALUES (%s, %s, %s, %s)
+            INSERT INTO edgar_index_quarters (quarter, eight_k_count, complete, task_run_id, fetched_at)
+            VALUES (%s, %s, %s, %s, %s)
             ON CONFLICT (quarter) DO UPDATE SET
               eight_k_count = EXCLUDED.eight_k_count, complete = EXCLUDED.complete,
-              task_run_id = EXCLUDED.task_run_id, fetched_at = NOW()
+              task_run_id = EXCLUDED.task_run_id, fetched_at = EXCLUDED.fetched_at
             """,
-            (quarter, len(latest), complete, task_run_id),
+            (quarter, len(latest), complete, task_run_id, fetched_at),
         )
     conn.commit()
 
@@ -253,7 +262,7 @@ def ingest_market_8k(
             else:
                 latest = parse_form_index(text, since)
                 complete = today > quarter_end(to_read) + timedelta(days=INDEX_SETTLE_DAYS)
-                store_index(conn, to_read, latest, complete=complete, task_run_id=run.id)
+                store_index(conn, to_read, latest, complete=complete, task_run_id=run.id, fetched_at=now)
                 meta["index_quarter"], meta["index_companies"] = to_read, len(latest)
                 due = _due_issuers(conn, today, max_issuers)
         for cik in due if not meta["errors"] else []:
