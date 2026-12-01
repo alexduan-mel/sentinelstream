@@ -49,6 +49,8 @@ A run for a date that is already delivered ends `skipped`, so "Run now" or a rer
 
 **Channel.** The same Slack webhook and channel as alerts, so one Do Not Disturb schedule covers both ([ADR 0009](0009-slack-notifier.md)). The `Notifier` interface gains `send_digest(digest)` beside `send(alert)`, so a later email or Telegram channel implements both. It sends through the same pacer, retries and `Retry-After` handling.
 
+**As built (1 Dec 2026).** A digest's date is that of the latest 17:30 New York time at or before the run, so "Run now" the next morning retries yesterday's digest instead of sending today's early. It counts as late more than 30 minutes after 17:30. The task gets its first run time from the scheduler, so no digest is sent at deploy. "Failed runs" lists other tasks only: the poll's own failures are in the polls line, and a failed digest raises the alarm.
+
 ## Consequences
 
 - Silence in Slack now means something: a missing digest at 17:30 is itself the signal that something stopped, and the polls line shows a gap before the alarm does.

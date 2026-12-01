@@ -13,11 +13,12 @@ Slack allows about one message a second per webhook and answers a breach with 42
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime
 
 import httpx
 
-from alerts.notifier import Alert, NotifierConfigError, NotifierError
+from alerts.notifier import Alert, Digest, DigestItem, NotifierConfigError, NotifierError
 from ingestion.http import Pacer, send_with_retries
 from ingestion.market_calendar import NEW_YORK
 
@@ -75,6 +76,100 @@ def payload(alert: Alert) -> dict[str, object]:
     return {"text": format_message(alert), "unfurl_links": False, "unfurl_media": False}
 
 
+# --- the daily digest (ADR 0031) -------------------------------------------------------------------
+
+DIGEST_LINES = 20  # per list, so the message stays well inside Slack's limits
+
+
+def form_label(form_type: str) -> str:
+    """Numbered forms get "Form" (Form 4, Form 144, Form 4/A); named ones (8-K, 10-Q, SC 13G) don't."""
+    return f"Form {form_type}" if re.fullmatch(r"[0-9]+(/A)?", form_type) else form_type
+
+
+def _clock(when: datetime) -> str:
+    local = when.astimezone(NEW_YORK)
+    return f"{local:%H:%M} ET"
+
+
+def _delivery(item: DigestItem) -> str:
+    if item.delivery == "delivered" and item.delivered_at is not None:
+        return f"pushed {_clock(item.delivered_at)}"
+    if item.delivery == "skipped":
+        return f"not pushed: {_escape(item.delivery_detail or 'skipped')}"
+    if item.delivery == "pending":
+        return "queued for Slack" + (f" ({_escape(item.delivery_detail)})" if item.delivery_detail else "")
+    return "not queued for Slack yet"
+
+
+def _item_line(item: DigestItem, *, with_delivery: bool) -> str:
+    tickers = ", ".join(f"*{_escape(ticker)}*" for ticker in item.tickers) or "—"
+    parts = [tickers, _escape(form_label(item.form_type)), *(_escape(line) for line in item.lines)]
+    parts.append(f"accepted {_accepted(item.accepted_at)}")
+    if with_delivery:
+        parts.append(_delivery(item))
+    parts.append(f"<{item.sec_url}|Filing on SEC>")
+    return "• " + " · ".join(parts)
+
+
+def _capped(lines: list[str]) -> list[str]:
+    if len(lines) <= DIGEST_LINES:
+        return lines
+    return [*lines[:DIGEST_LINES], f"_and {len(lines) - DIGEST_LINES} more on the Alerts page_"]
+
+
+def format_digest(digest: Digest) -> str:
+    """The digest as Slack mrkdwn: high events, unpushed 7.01 and 8.01 items, counts, then polls.
+
+    Only what was filed and how the poll ran; no prices and no advice (ground rule 7).
+    """
+    day = digest.digest_date
+    start = digest.window_start.astimezone(NEW_YORK)
+    since = f"{start:%H:%M} ET {start:%a}, {start:%b} {start.day}"
+    title = f"*SentinelStream daily digest · {day:%a}, {day:%b} {day.day}*"
+    if digest.late:
+        title += f" · sent late, at {_clock(digest.window_end)}"
+    lines = [title, f"_New for the watchlist since {since}_"]
+
+    if digest.quiet:
+        lines += ["", f"Nothing new for the watchlist since {since}."]
+    if digest.high:
+        lines += ["", "*High*", *_capped([_item_line(item, with_delivery=True) for item in digest.high])]
+    if digest.worth_a_look:
+        lines += [
+            "",
+            "*Not pushed, worth a look* (8-K items 7.01 and 8.01)",
+            *_capped([_item_line(item, with_delivery=False) for item in digest.worth_a_look]),
+        ]
+    if digest.counts:
+        counts = [f"{_escape(c.ticker)}: {c.count} {_escape(form_label(c.form_type))}" for c in digest.counts]
+        shown = " · ".join(counts[:DIGEST_LINES])
+        if len(counts) > DIGEST_LINES:
+            shown += f" · and {len(counts) - DIGEST_LINES} more"
+        lines += ["", "*Everything else*", shown]
+
+    polls = digest.polls
+    poll_line = f"*SEC polls:* {polls.succeeded} of {polls.runs} succeeded"
+    others = ", ".join(f"{count} {status}" for status, count in sorted(polls.other_statuses.items()))
+    if others:
+        poll_line += f" ({others})"
+    if polls.last_succeeded_at is not None:
+        poll_line += f", last at {_clock(polls.last_succeeded_at)}"
+    lines += ["", poll_line]
+    if polls.looks_stopped:
+        lines.append(
+            f"Only {polls.runs} SEC polls ran in this window, where about {polls.expected} were due: "
+            "the scheduler or worker may have stopped."
+        )
+    if polls.failed_tasks:
+        failed = ", ".join(f"{_escape(task)} ({count})" for task, count in sorted(polls.failed_tasks.items()))
+        lines.append(f"*Failed runs:* {failed}")
+    return "\n".join(lines)
+
+
+def digest_payload(digest: Digest) -> dict[str, object]:
+    return {"text": format_digest(digest), "unfurl_links": False, "unfurl_media": False}
+
+
 class SlackNotifier:
     channel = CHANNEL
 
@@ -102,17 +197,23 @@ class SlackNotifier:
         return text.replace(self._url, "<SLACK_WEBHOOK_URL>")
 
     def send(self, alert: Alert) -> None:
+        self._post(payload(alert))
+
+    def send_digest(self, digest: Digest) -> None:
+        self._post(digest_payload(digest))
+
+    def _post(self, body: dict[str, object]) -> None:
         try:
             response = send_with_retries(
-                lambda: self._http.post(self._url, json=payload(alert)),
+                lambda: self._http.post(self._url, json=body),
                 pacer=self._pacer,
                 base_delay=self._base_delay,
                 describe="slack_webhook",
             )
         except httpx.TransportError as exc:
             raise NotifierError(self._scrub(f"Slack request failed: {type(exc).__name__}: {exc}")) from None
-        body = response.text.strip()
-        if response.status_code == 200 and body == "ok":
+        answer = response.text.strip()
+        if response.status_code == 200 and answer == "ok":
             return
-        reason = self._scrub(body[:200]) or "no body"
+        reason = self._scrub(answer[:200]) or "no body"
         raise NotifierError(f"Slack answered HTTP {response.status_code}: {reason}")

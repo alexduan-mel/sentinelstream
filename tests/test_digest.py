@@ -1,0 +1,296 @@
+"""The daily digest (ADR 0031): what goes in it, once per New York date, and how a failed send is retried."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, date, datetime, timedelta
+
+import httpx
+
+from alerts.digest import digest_date_for, send_daily_digest
+from alerts.notifier import Digest, DigestItem, DigestPolls, NotifierError
+from alerts.slack import DIGEST_LINES, SlackNotifier, form_label, format_digest
+from ingestion.events import record_sec_events
+from ingestion.http import Pacer
+from orchestration.task_runs import TaskRun, enqueue_run
+
+NVDA_CIK = "0001045810"
+AMZN_CIK = "0001018724"
+# Tuesday 8 Dec 2026, 17:30:30 ET (EST is UTC-5).
+NOW = datetime(2026, 12, 8, 22, 30, 30, tzinfo=UTC)
+DAY = date(2026, 12, 8)
+EARNINGS = "0001045810-26-000201"
+PRESS = "0001018724-26-000202"
+
+
+class RecordingNotifier:
+    channel = "slack"
+
+    def __init__(self) -> None:
+        self.digests: list[Digest] = []
+        self.failure: str | None = None
+
+    def send(self, alert) -> None:  # alerts are not this test's subject
+        raise AssertionError("the digest never sends alerts")
+
+    def send_digest(self, digest: Digest) -> None:
+        if self.failure:
+            raise NotifierError(self.failure)
+        self.digests.append(digest)
+
+    def close(self) -> None:
+        pass
+
+
+def _run(conn) -> TaskRun:
+    run_id = enqueue_run(conn, "send_daily_digest", trigger_source="test", run_mode="manual", requested_by="pytest")
+    conn.commit()
+    return TaskRun(run_id, "send_daily_digest", "t", "test", "manual", "pytest", [], None, False, {})
+
+
+def _filing(
+    cursor,
+    accession: str,
+    cik: str,
+    form: str,
+    items: list[str],
+    *,
+    seen: datetime,
+    materiality: str = "low",
+    reason: str = "not pushed in v0",
+    backfill: bool = False,
+) -> None:
+    accepted = seen - timedelta(minutes=2)
+    cursor.execute(
+        "INSERT INTO filings (accession_no, cik, form_type, items, filed_date, accepted_at, known_at) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (accession, cik, form, items, accepted.date(), accepted, accepted),
+    )
+    cursor.execute(
+        "INSERT INTO filing_issuers (accession_no, cik, is_backfill, first_seen_at, materiality, materiality_reason, "
+        "classified_at) VALUES (%s, %s, %s, %s, %s, %s, NOW())",
+        (accession, cik, backfill, seen, materiality, reason),
+    )
+    record_sec_events(cursor, [(accession, cik)])
+
+
+def _poll_run(cursor, status: str, at: datetime, task_id: str = "ingest_sec_filings") -> None:
+    cursor.execute(
+        "INSERT INTO task_runs (task_id, trace_id, status, created_at, started_at, completed_at) "
+        "VALUES (%s, gen_random_uuid(), %s, %s, %s, %s)",
+        (task_id, status, at, at, at + timedelta(seconds=20)),
+    )
+
+
+def _seed(conn) -> None:
+    with conn.cursor() as cursor:
+        cursor.execute("UPDATE instruments SET cik = %s WHERE symbol = 'NVDA'", (NVDA_CIK,))
+        cursor.execute("UPDATE instruments SET cik = %s WHERE symbol = 'AMZN'", (AMZN_CIK,))
+        hour = NOW - timedelta(hours=1)
+        _filing(
+            cursor,
+            EARNINGS,
+            NVDA_CIK,
+            "8-K",
+            ["2.02", "9.01"],
+            seen=hour,
+            materiality="high",
+            reason="Item 2.02 Results of Operations and Financial Condition",
+        )
+        cursor.execute(
+            "INSERT INTO alert_deliveries (accession_no, channel, status, attempts, delivered_at) "
+            "VALUES (%s, 'slack', 'delivered', 1, %s)",
+            (EARNINGS, hour + timedelta(minutes=1)),
+        )
+        _filing(cursor, PRESS, AMZN_CIK, "8-K", ["8.01", "9.01"], seen=hour)
+        _filing(cursor, "0001018724-26-000203", AMZN_CIK, "4", [], seen=hour)
+        _filing(cursor, "0001018724-26-000204", AMZN_CIK, "4", [], seen=hour)
+        _filing(cursor, "0001045810-26-000205", NVDA_CIK, "144", [], seen=hour)
+        # Out: history, and a filing first seen before the window.
+        _filing(cursor, "0001045810-26-000206", NVDA_CIK, "8-K", ["8.01"], seen=hour, backfill=True)
+        _filing(cursor, "0001045810-26-000207", NVDA_CIK, "8-K", ["7.01"], seen=NOW - timedelta(days=2))
+        for minutes in (5, 10, 15):
+            _poll_run(cursor, "succeeded", NOW - timedelta(minutes=minutes))
+        _poll_run(cursor, "failed", NOW - timedelta(minutes=20))
+        _poll_run(cursor, "failed", NOW - timedelta(hours=2), task_id="ingest_prices")
+    conn.commit()
+
+
+def _digests(conn) -> list[tuple]:
+    with conn.cursor() as cursor:
+        cursor.execute(
+            "SELECT digest_date, window_start, window_end, status, attempts, last_error, message "
+            "FROM digests ORDER BY digest_date"
+        )
+        rows = cursor.fetchall()
+    conn.rollback()
+    return rows
+
+
+def test_the_digest_date_is_that_of_the_latest_1730_in_new_york() -> None:
+    assert digest_date_for(datetime(2026, 12, 8, 22, 30, tzinfo=UTC)) == date(2026, 12, 8)  # 17:30 ET
+    assert digest_date_for(datetime(2026, 12, 8, 22, 29, tzinfo=UTC)) == date(2026, 12, 7)  # 17:29 ET
+    # "Run now" the next morning retries yesterday's digest instead of sending today's early.
+    assert digest_date_for(datetime(2026, 12, 9, 14, 0, tzinfo=UTC)) == date(2026, 12, 8)
+    # In summer New York is UTC-4.
+    assert digest_date_for(datetime(2026, 7, 1, 21, 30, tzinfo=UTC)) == date(2026, 7, 1)
+
+
+def test_the_digest_lists_high_then_worth_a_look_then_counts_then_polls(connect_app_db) -> None:
+    conn = connect_app_db()
+    _seed(conn)
+    notifier = RecordingNotifier()
+
+    result = send_daily_digest(_run(conn), conn, notifier=notifier, now=NOW)
+
+    assert result.status == "succeeded"
+    [digest] = notifier.digests
+    assert [(i.accession_no, i.tickers, i.lines, i.delivery) for i in digest.high] == [
+        (EARNINGS, ("NVDA",), ("Item 2.02 Results of Operations and Financial Condition",), "delivered")
+    ]
+    assert [(i.accession_no, i.lines) for i in digest.worth_a_look] == [
+        (PRESS, ("Item 8.01 Other Events", "Item 9.01 Financial Statements and Exhibits"))
+    ]
+    assert [(c.ticker, c.form_type, c.count) for c in digest.counts] == [("AMZN", "4", 2), ("NVDA", "144", 1)]
+    polls = digest.polls
+    assert (polls.runs, polls.succeeded, polls.other_statuses, polls.failed_tasks) == (
+        4,
+        3,
+        {"failed": 1},
+        {"ingest_prices": 1},
+    )
+    assert polls.expected == 288 and polls.looks_stopped  # the first window is 24 hours
+
+    text = format_digest(digest)
+    assert text.startswith(
+        "*SentinelStream daily digest · Tue, Dec 8*\n_New for the watchlist since 17:30 ET Mon, Dec 7_"
+    )
+    assert text.index("*High*") < text.index("*Not pushed, worth a look*") < text.index("*Everything else*")
+    assert "pushed 16:31 ET" in text
+    assert "AMZN: 2 Form 4 · NVDA: 1 Form 144" in text
+    assert "• *NVDA* · 8-K · Item 2.02" in text
+    assert "*SEC polls:* 3 of 4 succeeded (1 failed), last at 17:25 ET" in text
+    assert "*Failed runs:* ingest_prices (1)" in text
+    assert "sent late" not in text
+
+    [(day, start, end, status, attempts, error, message)] = _digests(conn)
+    assert (day, start, end, status, attempts, error) == (DAY, NOW - timedelta(hours=24), NOW, "delivered", 1, None)
+    assert message["text"] == text
+    assert (message["high"], message["worth_a_look"]) == ([EARNINGS], [PRESS])
+
+
+def test_a_date_already_delivered_is_skipped(connect_app_db) -> None:
+    conn = connect_app_db()
+    notifier = RecordingNotifier()
+    send_daily_digest(_run(conn), conn, notifier=notifier, now=NOW)
+
+    again = send_daily_digest(_run(conn), conn, notifier=notifier, now=NOW + timedelta(hours=1))
+
+    assert again.status == "skipped" and again.meta["message"] == "already_delivered"
+    assert len(notifier.digests) == 1
+
+
+def test_a_quiet_day_is_still_sent(connect_app_db) -> None:
+    conn = connect_app_db()
+    notifier = RecordingNotifier()
+
+    send_daily_digest(_run(conn), conn, notifier=notifier, now=NOW)
+
+    text = format_digest(notifier.digests[0])
+    assert "Nothing new for the watchlist since 17:30 ET Mon, Dec 7." in text
+    assert "*SEC polls:* 0 of 0 succeeded" in text
+    assert "Only 0 SEC polls ran in this window, where about 288 were due" in text
+
+
+def test_a_failed_send_stays_pending_and_the_next_digest_covers_both_days(connect_app_db) -> None:
+    conn = connect_app_db()
+    notifier = RecordingNotifier()
+    send_daily_digest(_run(conn), conn, notifier=notifier, now=NOW - timedelta(days=1))  # Mon delivered
+    notifier.failure = "Slack answered HTTP 404: no_service"
+
+    failed = send_daily_digest(_run(conn), conn, notifier=notifier, now=NOW)
+
+    assert failed.status == "failed" and "no_service" in failed.error_message
+    assert [(row[3], row[4], row[5]) for row in _digests(conn)][1] == (
+        "pending",
+        1,
+        "Slack answered HTTP 404: no_service",
+    )
+
+    # Nobody pressed Run now; Wednesday's digest starts where Monday's ended.
+    notifier.failure = None
+    send_daily_digest(_run(conn), conn, notifier=notifier, now=NOW + timedelta(days=1))
+    rows = _digests(conn)
+    assert rows[2][1] == NOW - timedelta(days=1)
+    assert [row[3] for row in rows] == ["delivered", "pending", "delivered"]
+
+
+def test_run_now_the_next_morning_retries_the_failed_digest(connect_app_db) -> None:
+    conn = connect_app_db()
+    notifier = RecordingNotifier()
+    notifier.failure = "Slack request failed: ConnectError"
+    send_daily_digest(_run(conn), conn, notifier=notifier, now=NOW)
+    notifier.failure = None
+
+    morning = NOW + timedelta(hours=15)  # 08:30 ET Wednesday
+    retried = send_daily_digest(_run(conn), conn, notifier=notifier, now=morning)
+
+    assert retried.status == "succeeded"
+    [(day, _start, end, status, attempts, error, _message)] = _digests(conn)
+    assert (day, end, status, attempts, error) == (DAY, morning, "delivered", 2, None)
+    assert "sent late, at 08:30 ET" in format_digest(notifier.digests[0])
+
+
+def _item(n: int) -> DigestItem:
+    return DigestItem(
+        f"0001018724-26-{n:06d}",
+        ("AMZN",),
+        "8-K",
+        ("Item 8.01 Other Events <b>",),
+        NOW,
+        "https://www.sec.gov/x",
+    )
+
+
+def test_numbered_forms_are_called_forms_and_named_ones_keep_their_names() -> None:
+    assert [form_label(f) for f in ("4", "4/A", "144", "8-K", "10-Q", "SC 13G")] == [
+        "Form 4",
+        "Form 4/A",
+        "Form 144",
+        "8-K",
+        "10-Q",
+        "SC 13G",
+    ]
+
+
+def test_lists_are_capped_and_text_is_escaped() -> None:
+    digest = Digest(
+        digest_date=DAY,
+        window_start=NOW - timedelta(days=1),
+        window_end=NOW,
+        late=False,
+        high=(),
+        worth_a_look=tuple(_item(n) for n in range(DIGEST_LINES + 3)),
+        counts=(),
+        polls=DigestPolls(runs=288, succeeded=288, expected=288, last_succeeded_at=NOW),
+    )
+    text = format_digest(digest)
+    assert text.count("• *AMZN*") == DIGEST_LINES
+    assert "_and 3 more on the Alerts page_" in text
+    assert "&lt;b&gt;" in text and "<b>" not in text
+    assert "Only" not in text  # a full day of polls is not called out
+
+
+def test_slack_posts_the_digest_text() -> None:
+    posted: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, text="ok")
+
+    digest = Digest(DAY, NOW - timedelta(days=1), NOW, False, (), (), (), DigestPolls(0, 0, 288, None))
+    notifier = SlackNotifier(
+        "https://hooks.slack.com/services/T0/B0/x", transport=httpx.MockTransport(handler), pacer=Pacer(0)
+    )
+    notifier.send_digest(digest)
+    assert posted == [{"text": format_digest(digest), "unfurl_links": False, "unfurl_media": False}]
