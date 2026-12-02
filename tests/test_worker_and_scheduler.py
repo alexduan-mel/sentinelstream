@@ -175,14 +175,14 @@ def test_work_loop_drains_the_queue_and_stops_on_request(connect_app_db, tmp_pat
 # --- alert worker (ADR 0019) -----------------------------------------------------------------------
 
 
-def test_alerts_queue_holds_only_the_poll_and_the_digest(connect_app_db) -> None:
+def test_alerts_queue_holds_the_polls_and_the_digest(connect_app_db) -> None:
     conn = connect_app_db()
     with conn.cursor() as cursor:
         cursor.execute("SELECT queue, array_agg(task_id ORDER BY task_id) FROM task_definitions GROUP BY queue")
         queues = dict(cursor.fetchall())
     conn.rollback()
 
-    assert queues["alerts"] == ["ingest_sec_filings", "send_daily_digest"]
+    assert queues["alerts"] == ["ingest_news", "ingest_sec_filings", "send_daily_digest"]
     assert "compute_base_rates" in queues["research"]
     assert TASK in queues["default"] and DEFAULT_TASK in queues["default"]
 

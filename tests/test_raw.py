@@ -56,7 +56,7 @@ def _response(body: bytes, *, at: str, url: str = "https://www.sec.gov/x", conte
     return RawResponse(url=url, body=body, content_type=content_type, fetched_at=datetime.fromisoformat(at))
 
 
-def _buffer(conn, body: bytes, *, kind: str = "submissions", subject: str = NVDA_CIK, at: str, **kwargs) -> bool:
+def _buffer(conn, body: bytes, *, kind: str = "submissions", subject: str = NVDA_CIK, at: str, **kwargs) -> int | None:
     added = buffer_raw(
         conn, _response(body, at=at), source="sec", kind=kind, subject=subject, task_run_id=None, **kwargs
     )

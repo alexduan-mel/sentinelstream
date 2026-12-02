@@ -53,12 +53,12 @@ def buffer_raw(
     subject: str,
     task_run_id: int | None,
     only_if_changed: bool = False,
-) -> bool:
+) -> int | None:
     """Add the response to ``raw_items`` without committing; the caller commits it with its facts.
 
     With ``only_if_changed``, nothing is added when the latest copy kept for the same source, kind
     and subject has the same hash (submissions and company facts, which are fetched far more often
-    than they change). Returns whether a row was added.
+    than they change). Returns the new row's id, so facts can point at it, or None if nothing was added.
     """
     sha256 = response.sha256
     with conn.cursor() as cursor:
@@ -74,12 +74,13 @@ def buffer_raw(
             )
             latest = cursor.fetchone()
             if latest is not None and latest[0] == sha256:
-                return False
+                return None
         cursor.execute(
             """
             INSERT INTO raw_items (source, kind, subject, url, content_type, sha256, bytes, fetched_at, body,
                                    task_run_id)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING id
             """,
             (
                 source,
@@ -94,4 +95,4 @@ def buffer_raw(
                 task_run_id,
             ),
         )
-    return True
+        return int(cursor.fetchone()[0])
