@@ -20,6 +20,7 @@ from ingestion import (
     market_bars,
     news,
     news_backfill,
+    news_sentiment,
     onboarding,
     price_bars,
     raw_archive,
@@ -35,6 +36,7 @@ Handler = Callable[[TaskRun, Connection], RunResult]
 
 HANDLERS: Mapping[str, Handler] = {
     base_rates.TASK_ID: base_rates.compute_base_rates,
+    news_sentiment.TASK_ID: news_sentiment.score_news_sentiment,
     digest.TASK_ID: digest.send_daily_digest,
     section_diffs.TASK_ID: section_diffs.diff_10k_sections,
     change_summaries.TASK_ID: change_summaries.summarize_10k_changes,
