@@ -12,6 +12,8 @@ from psycopg2.extensions import cursor as Cursor
 
 SEC_SOURCE = "sec"
 SEC_FILING = "sec_filing"
+NEWS_SOURCE = "finnhub"  # ADR 0032; news rows are written by ingestion.news
+NEWS = "news"
 
 # The ticker is the one the Alerts list shows for a link's CIK: an active watchlist symbol first,
 # then any other. A link whose CIK has no instrument gets no event. Rows go in filing order, so
