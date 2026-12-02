@@ -51,6 +51,7 @@ def test_list_tasks_shows_seeded_definitions(signed_in_client) -> None:
         if task["task_id"]
         in (
             "archive_raw_payloads",
+            "backfill_news",
             "compute_base_rates",
             "diff_10k_sections",
             "extract_10k_sections",
@@ -66,6 +67,7 @@ def test_list_tasks_shows_seeded_definitions(signed_in_client) -> None:
     }
     assert due_now == {
         "archive_raw_payloads": ("Every 1 h", "automatic"),
+        "backfill_news": ("Every 5 min", "automatic"),
         "compute_base_rates": ("Daily 06:00 ET", "automatic"),
         "diff_10k_sections": ("Every 1 h", "automatic"),
         "extract_10k_sections": ("Every 1 h", "automatic"),
