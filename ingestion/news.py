@@ -207,7 +207,7 @@ class _Story:
     published_at: datetime
 
 
-def _companies(conn: Connection) -> list[Company]:
+def watchlist_companies(conn: Connection) -> list[Company]:
     """Every active watchlist equity, for linking: an article can name a company it wasn't asked for."""
     with conn.cursor() as cursor:
         cursor.execute("""
@@ -222,7 +222,7 @@ def _companies(conn: Connection) -> list[Company]:
     ]
 
 
-def _watch_symbols(conn: Connection, tickers: list[str]) -> list[str]:
+def watch_symbols(conn: Connection, tickers: list[str]) -> list[str]:
     """The tickers to ask about: active watchlist equities onboarding has started, narrowed to ``tickers``."""
     with conn.cursor() as cursor:
         cursor.execute(
@@ -449,7 +449,7 @@ def ingest_news(
     make_scorer: Callable[[], Scorer] = claude_scorer,
     daily_limit: int | None = None,
 ) -> RunResult:
-    symbols = _watch_symbols(conn, run.tickers)
+    symbols = watch_symbols(conn, run.tickers)
     meta: dict[str, Any] = {"errors": [], "tickers": {}}
     if run.tickers:
         meta["unknown_tickers"] = sorted(set(run.tickers) - set(symbols))
@@ -458,7 +458,7 @@ def ingest_news(
 
     today = (now or datetime.now(UTC)).astimezone(NEW_YORK).date()
     date_from: date = today - timedelta(days=1)
-    companies = _companies(conn)
+    companies = watchlist_companies(conn)
     client = finnhub or FinnhubClient.from_env()
     started = clock()
     attempted = failed = fetched = inserted = 0
