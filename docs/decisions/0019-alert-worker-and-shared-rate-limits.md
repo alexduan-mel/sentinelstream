@@ -27,7 +27,7 @@ The poll waits until whatever is running finishes. Alert latency, whose target i
 
 A third queue, `alerts`, next to `default` and `research`. The `ingest_sec_filings` task moves to it. That task polls EDGAR, classifies new links (reading Form 4 XML) and delivers to Slack. A new Compose service, `alert-worker`, runs the same image with `--queue alerts`.
 
-The daily digest (`send_daily_digest`, [ADR 0031](0031-daily-digest.md)) was added after this ADR and goes there too (1 Dec 2026). It is short, a few queries and one Slack message, and it is the only other task that sends to Slack, so every Slack message still comes from one process and the per-process Slack pacer holds. It also means the 17:30 digest is never late behind a backfill. At worst a poll waits a few seconds behind the day's digest. Nothing else is queued on `alerts`.
+The daily digest (`send_daily_digest`, [ADR 0031](0031-daily-digest.md)) was added after this ADR and goes there too (1 Dec 2026). It is short, a few queries and one Slack message, and it is the only other task that sends to Slack, so every Slack message still comes from one process and the per-process Slack pacer holds. It also means the 17:30 digest is never late behind a backfill. At worst a poll waits a few seconds behind the day's digest. Nothing else is queued on `alerts`. *Proposed, 2 Dec 2026:* the 5-minute news poll joins them, with a 30-second budget per run ([ADR 0032](0032-news.md)).
 
 | Worker | Queue | Tasks |
 | --- | --- | --- |

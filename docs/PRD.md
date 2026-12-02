@@ -83,7 +83,7 @@ Adding a ticker starts an onboarding job that runs through the scheduler and sho
 2. Detect the filer type: a domestic company (10-K, 10-Q, 8-K, Form 4) or a foreign private issuer (20-F, 6-K, no Form 4), and apply the matching alert rules.
 3. Backfill two years of filing metadata and daily price bars back to the listing date. Each step is idempotent.
 4. Pull XBRL company facts.
-5. Backfill a year of Finnhub company news and record the company's press-release source: GlobeNewswire or its investor-relations feed (from M5).
+5. Backfill a year of Finnhub company news, one day per request (from M5, [ADR 0032](decisions/0032-news.md)).
 6. Add the ticker to the poller's watch set.
 
 Recent IPOs have short price histories, so their base rates come from similar events at other companies until their own history grows.
@@ -106,7 +106,7 @@ flowchart LR
     SSM --> EC2
     EC2 --> CW[CloudWatch<br/>logs, alarms]
     EC2 --> S3[S3<br/>raw archive, backups]
-    SRC[SEC EDGAR, XBRL,<br/>price provider, news feeds] --> EC2
+    SRC[SEC EDGAR, XBRL,<br/>price provider, Finnhub news] --> EC2
     EC2 --> SL[Slack alerts]
 ```
 
@@ -133,11 +133,9 @@ Region: us-east-1. Stage 1 avoids a NAT gateway and load balancer to keep cost l
 | SEC EDGAR filings | 8-K, 10-K, 10-Q, 20-F, 6-K, Form 4 | Free | Declared User-Agent and client-side rate limiting |
 | SEC XBRL APIs (data.sec.gov) | Financial numbers for Explain | Free | Companies use different tags for the same item, so a mapping layer is needed |
 | Massive | Daily price bars, market-wide daily bars, stock splits | Free plan | 5 requests a minute; two years of history |
-| Finnhub | Company news (M5) | Free tier | One year of company news; 60 requests a minute; an API key in Parameter Store |
-| GlobeNewswire | Press releases (M5) | Free | Recent items only, no archive; carries only companies that use this wire; tickers are linked by SentinelStream, with a confidence |
-| Company investor-relations (IR) feeds | Press releases (M5) | Free | One feed per company on its own website, with no standard format; some have none, and a site redesign can break one |
+| Finnhub | Company news, the only news source in M5 ([ADR 0032](decisions/0032-news.md)) | Free tier | One year of company news; 60 requests a minute (SentinelStream stays at 50); about 250 items per request, newest first; mostly Yahoo and Benzinga headlines with summaries; `related` repeats the requested ticker, so SentinelStream links tickers itself; carries Business Wire releases but not NVIDIA's GlobeNewswire ones; an API key in Parameter Store |
 | Slack incoming webhook | Alert push | Free | None |
-| Claude API | 10-K change summaries (M3); page assistant (M6) | Pay per use | A separate API key for each use, both in one dedicated workspace (not Default, whose limits can't be set); the app's daily quota limits the assistant, and that workspace's spend cap is a backstop for both; numbers only from data; cite-or-reject |
+| Claude API | 10-K change summaries (M3); news importance with Claude Haiku (M5); page assistant (M6) | Pay per use | A separate API key for each use, both in one dedicated workspace (not Default, whose limits can't be set); the app's daily quota limits the assistant, and that workspace's spend cap is a backstop for both; numbers only from data; cite-or-reject |
 
 **Known data limits:** historical index membership isn't free, so any research universe is approximate and documented as such (survivorship bias). Price adjustments for splits and dividends come from the bar provider and must be checked. The free price plan serves two years of history and drops the oldest day each day, so market-wide bars are stored daily and history grows from there.
 
@@ -146,7 +144,7 @@ Region: us-east-1. Stage 1 avoids a NAT gateway and load balancer to keep cost l
 | Metric | Target |
 | --- | --- |
 | Alert latency (EDGAR acceptance to Slack) | Median under 10 minutes |
-| Press-release latency (publication to Slack) | Median under 15 minutes, measured only for releases with a precise publish time (GlobeNewswire gives one); releases whose feed gives only a date are reported separately, from `first_seen_at` to Slack |
+| News latency (publication to Slack) | Median under 15 minutes for pushed news, measured only for items where Finnhub gives a precise publish time |
 | Missed material filings on the watchlist | 0 per month, checked against the EDGAR daily index |
 | Deployment | Every merge to `main` deploys automatically; rollback = redeploy the previous image tag |
 | Pipeline reliability | At least 99% of scheduled runs succeed each week |
@@ -178,17 +176,17 @@ M5 moves SentinelStream from SEC filings alone to events from several sources on
 | Week | Work | Done when |
 | --- | --- | --- |
 | 1 (1–13 Dec) | ADRs for `events`, the S3 raw layer and the digest. `events` is a common index that points at the source tables: `filings` stays as it is and the Alerts list reads from `events`. `events` holds watchlist events only: market-wide research data (`market_8k_filings` and the like) stays in separate research tables, as `market_8k_filings` is kept apart from `filings` today, so it never floods the Alerts list. Columns: `source`, `event_type`, `ticker`, `link_confidence`, `published_at`, `first_seen_at`, `known_at`, `payload_ref`. Raw payloads go to S3 unchanged, partitioned by source and date (news batched hourly; XBRL stored only when its content changes). A daily digest to Slack at 17:30 New York time every day, weekends included, sent even on quiet days. It reports events, not prices: Massive serves a day's prices only after New York midnight, and 17:30 already covers the close and most after-hours earnings releases. It also lists the watchlist's 8-K items 7.01 and 8.01 (Regulation FD and other events, often press releases such as trial results), which stay unpushed | The Alerts list and base rates are the same before and after `events`; the digest arrives on schedule with poll and event counts |
-| 2–3 (14–27 Dec; ADR 0019 started early, on 1 Dec) | ADR 0019 first: rate limits shared through Postgres, then the alert-only worker, so two workers never exceed SEC's 10 requests a second together and news never delays the 5-minute SEC poll. Finnhub gets its own shared limit (60 a minute) beside SEC's and Massive's. News from Finnhub, and from GlobeNewswire for the watchlist companies that use it, into `events`: SimHash dedupe across sources, `known_at`, ticker linking as its own step with a confidence, rules-based sentiment v1 as a versioned derived layer. Slack gets only a company's own press releases with a high-confidence ticker link; other news shows in the app and the digest. A one-time backfill of a year of Finnhub company news for the watchlist, timed by Finnhub's publish time only and marked as backfilled; backfilled rows never go to Slack or the digest. The Alerts list shows SEC filings and company press releases by default, with other news behind a filter. The news ADR settles the poll interval; the 15-minute target implies about every 5 minutes | One story from several sources appears once; Slack is not flooded and backfilled rows never reach it; press releases with a precise publish time reach Slack in a median under 15 minutes; sentiment can be recomputed from the raw payloads when the rules change |
+| 2–3 (14–27 Dec; ADR 0019 started early, on 1 Dec) | ADR 0019 first: rate limits shared through Postgres, then the alert-only worker, so two workers never exceed SEC's 10 requests a second together and news never delays the 5-minute SEC poll. Finnhub gets its own shared limit (60 a minute) beside SEC's and Massive's. News from Finnhub, the only news source for now ([ADR 0032](decisions/0032-news.md)), into `events` every 5 minutes: SimHash grouping, `known_at`, ticker linking as its own step with a confidence, rules-based sentiment v1 as a versioned derived layer. Claude Haiku judges the importance of each live story about a watchlist company (rules as the fallback, a daily limit on calls); Slack gets stories judged high, with the reason and a quote, at most 3 per company a day, behind an on/off switch in the app; other news shows in the app and the digest. A one-time backfill of a year of Finnhub company news for the watchlist, one day per request, timed by Finnhub's publish time and marked as backfilled; backfilled rows are not scored and never go to Slack or the digest. The Alerts list shows SEC filings and important news by default, with other news behind a filter | One story from several outlets appears once; Slack is not flooded and backfilled rows never reach it; pushed news with a precise publish time reaches Slack in a median under 15 minutes; sentiment and importance can be recomputed from the raw payloads when the rules or prompt change |
 | 4 (28 Dec – 3 Jan) | A large-cap base-rate scope beside `market` and `sic2`, cut by traded value from market bars, measured before each event. A check that market-wide bars are stored every trading day | An alert on a large company shows a large-cap base rate; the bar history has no missing trading days |
 | 5 (4–10 Jan) | Holiday slack and loose ends | — |
 
-New dependencies: `boto3` for S3; feeds parsed with `defusedxml`, already a dependency. A free Finnhub key goes in Parameter Store and `.env.example`.
+New dependencies: `boto3` for S3; news uses the existing `httpx` and `anthropic` packages. A free Finnhub key goes in Parameter Store and `.env.example`.
 
 Not in M5: news base rates (they need a year of news for many companies, not just the watchlist, which is too heavy for now), cross-sectional scoring or portfolio backtests, paid consensus estimates, a longer price backfill than the free plan allows, point-in-time index membership, and model-based sentiment (FinBERT stays in the prototype).
 
 **To settle during M5:**
 
-- Where each watchlist company's press releases come from (week 2). Check each company's investor-relations site and recent releases, then choose: IR feeds alone (one kind of source for every company), or GlobeNewswire for the companies that use it and IR feeds for the rest. Business Wire and PR Newswire have no free feed. A company with neither is only partly covered by its 8-Ks: results always (Item 2.02, usually at the same time as the release, though the rule allows four business days), other news only when the company chooses to file it under Item 7.01 or 8.01, sometimes days later, and product or partnership news often never. The 15-minute press-release target decides close calls: if a company's IR feed often lags past it, use GlobeNewswire for that company where it is available.
+- ~~Where each watchlist company's press releases come from (week 2).~~ Settled on 2 Dec 2026 by [ADR 0032](decisions/0032-news.md): Finnhub only for now. Only NVIDIA uses GlobeNewswire, only Amazon has a feed, and Finnhub carries the Business Wire releases; GlobeNewswire and Benzinga are recorded there as later options, each with a condition.
 
 ### M6: Ask about this page
 
