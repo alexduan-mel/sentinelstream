@@ -18,7 +18,7 @@ from datetime import datetime
 
 import httpx
 
-from alerts.notifier import Alert, Digest, DigestItem, NotifierConfigError, NotifierError
+from alerts.notifier import Alert, Digest, DigestCount, DigestItem, DigestPolls, NotifierConfigError, NotifierError
 from ingestion.http import Pacer, send_with_retries
 from ingestion.market_calendar import NEW_YORK
 
@@ -81,9 +81,37 @@ def payload(alert: Alert) -> dict[str, object]:
 DIGEST_LINES = 20  # per list, so the message stays well inside Slack's limits
 
 
+# What a form is, in plain words, for the digest's counts. Forms not listed show their name alone.
+FORM_MEANINGS = {
+    "3": "new insider",
+    "4": "insider transaction",
+    "4/A": "insider transaction, corrected",
+    "5": "insider annual report",
+    "144": "insider's planned sale",
+    "8-K": "company event",
+    "8-K/A": "company event, corrected",
+    "6-K": "company event",
+    "10-Q": "quarterly report",
+    "10-K": "annual report",
+    "20-F": "annual report",
+    "DEF 14A": "shareholder meeting",
+    "S-8": "employee share plan",
+    "SC 13G": "5%+ shareholder",
+    "SC 13G/A": "5%+ shareholder, update",
+    "SC 13D": "5%+ shareholder, active",
+    "SC 13D/A": "5%+ shareholder, active, update",
+}
+
+
 def form_label(form_type: str) -> str:
     """Numbered forms get "Form" (Form 4, Form 144, Form 4/A); named ones (8-K, 10-Q, SC 13G) don't."""
     return f"Form {form_type}" if re.fullmatch(r"[0-9]+(/A)?", form_type) else form_type
+
+
+def form_with_meaning(form_type: str) -> str:
+    """``Form 4 (insider transaction)``: the form's name, and what it is when known."""
+    meaning = FORM_MEANINGS.get(form_type)
+    return f"{form_label(form_type)} ({meaning})" if meaning else form_label(form_type)
 
 
 def _clock(when: datetime) -> str:
@@ -93,12 +121,12 @@ def _clock(when: datetime) -> str:
 
 def _delivery(item: DigestItem) -> str:
     if item.delivery == "delivered" and item.delivered_at is not None:
-        return f"pushed {_clock(item.delivered_at)}"
+        return f"alert sent {_clock(item.delivered_at)}"
     if item.delivery == "skipped":
-        return f"not pushed: {_escape(item.delivery_detail or 'skipped')}"
+        return f"alert not sent: {_escape(item.delivery_detail or 'skipped')}"
     if item.delivery == "pending":
-        return "queued for Slack" + (f" ({_escape(item.delivery_detail)})" if item.delivery_detail else "")
-    return "not queued for Slack yet"
+        return "alert waiting to send" + (f" ({_escape(item.delivery_detail)})" if item.delivery_detail else "")
+    return "alert not queued yet"
 
 
 def _item_line(item: DigestItem, *, with_delivery: bool) -> str:
@@ -118,9 +146,10 @@ def _capped(lines: list[str]) -> list[str]:
 
 
 def format_digest(digest: Digest) -> str:
-    """The digest as Slack mrkdwn: high events, unpushed 7.01 and 8.01 items, counts, then polls.
+    """The digest as Slack mrkdwn: high events, unpushed 7.01 and 8.01 items, counts, then health.
 
-    Only what was filed and how the poll ran; no prices and no advice (ground rule 7).
+    Only what was filed and how the poll ran; no prices and no advice (ground rule 7). Written to be read
+    without knowing the app: each section says what it holds, and forms say what they are.
     """
     day = digest.digest_date
     start = digest.window_start.astimezone(NEW_YORK)
@@ -128,42 +157,62 @@ def format_digest(digest: Digest) -> str:
     title = f"*SentinelStream daily digest · {day:%a}, {day:%b} {day.day}*"
     if digest.late:
         title += f" · sent late, at {_clock(digest.window_end)}"
-    lines = [title, f"_New for the watchlist since {since}_"]
+    lines = [title, f"_Filings by watchlist companies first seen since {since}_"]
 
     if digest.quiet:
-        lines += ["", f"Nothing new for the watchlist since {since}."]
+        lines += ["", f"No new filings by watchlist companies since {since}."]
     if digest.high:
-        lines += ["", "*High*", *_capped([_item_line(item, with_delivery=True) for item in digest.high])]
+        lines += [
+            "",
+            "*Important* (filings the alert rules push to Slack)",
+            *_capped([_item_line(item, with_delivery=True) for item in digest.high]),
+        ]
     if digest.worth_a_look:
         lines += [
             "",
-            "*Not pushed, worth a look* (8-K items 7.01 and 8.01)",
+            "*Worth a look, not sent as alerts* (8-K item 7.01: a public disclosure, 8.01: other events)",
             *_capped([_item_line(item, with_delivery=False) for item in digest.worth_a_look]),
         ]
     if digest.counts:
-        counts = [f"{_escape(c.ticker)}: {c.count} {_escape(form_label(c.form_type))}" for c in digest.counts]
+        counts = [_count(c) for c in digest.counts]
         shown = " · ".join(counts[:DIGEST_LINES])
         if len(counts) > DIGEST_LINES:
             shown += f" · and {len(counts) - DIGEST_LINES} more"
-        lines += ["", "*Everything else*", shown]
+        lines += ["", "*Other new filings* (counted only; listed on the Alerts page)", shown]
 
+    lines += ["", _health(digest.polls)]
     polls = digest.polls
-    poll_line = f"*SEC polls:* {polls.succeeded} of {polls.runs} succeeded"
-    others = ", ".join(f"{count} {status}" for status, count in sorted(polls.other_statuses.items()))
-    if others:
-        poll_line += f" ({others})"
-    if polls.last_succeeded_at is not None:
-        poll_line += f", last at {_clock(polls.last_succeeded_at)}"
-    lines += ["", poll_line]
     if polls.looks_stopped:
         lines.append(
-            f"Only {polls.runs} SEC polls ran in this window, where about {polls.expected} were due: "
-            "the scheduler or worker may have stopped."
+            f"Only {polls.runs} checks ran where about {polls.expected} were due (one every 5 minutes): "
+            "the scheduler or a worker may have stopped."
         )
     if polls.failed_tasks:
         failed = ", ".join(f"{_escape(task)} ({count})" for task, count in sorted(polls.failed_tasks.items()))
-        lines.append(f"*Failed runs:* {failed}")
+        lines.append(f"*Other jobs that failed:* {failed}")
     return "\n".join(lines)
+
+
+def _count(count: DigestCount) -> str:
+    """``AMZN: Form 4 (insider transaction) × 2``; a single filing has no count."""
+    text = f"{_escape(count.ticker)}: {_escape(form_with_meaning(count.form_type))}"
+    return text if count.count == 1 else f"{text} × {count.count}"
+
+
+def _health(polls: DigestPolls) -> str:
+    """How the 5-minute check for new SEC filings ran: an empty digest then means a quiet day, not a stop."""
+    if polls.runs == 0:
+        return "*Health:* SentinelStream did not check SEC for new filings in this window."
+    if polls.succeeded == polls.runs:
+        outcome = "all worked" if polls.runs > 1 else "it worked"
+    else:
+        others = ", ".join(f"{count} {status}" for status, count in sorted(polls.other_statuses.items()))
+        outcome = f"{polls.succeeded} worked ({others})"
+    times = "once" if polls.runs == 1 else f"{polls.runs} times"
+    line = f"*Health:* SentinelStream checked SEC for new filings {times}, {outcome}"
+    if polls.last_succeeded_at is not None:
+        line += f"; last good check {_clock(polls.last_succeeded_at)}"
+    return line + "."
 
 
 def digest_payload(digest: Digest) -> dict[str, object]:

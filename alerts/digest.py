@@ -4,10 +4,10 @@ The digest covers every watchlist event first seen since the last digest that wa
 last 24 hours for the first one), by ``events.first_seen_at``, so an event can't fall between two
 digests. Backfilled events are never in it. Sections, in order:
 
-1. High: each high filing, with its Slack status (pushed alerts are repeated so the day reads whole).
-2. Not pushed, worth a look: each 8-K carrying item 7.01 or 8.01 that isn't high.
-3. Everything else, counted by ticker and form.
-4. The SEC poll's runs in the window, and other tasks' failed runs.
+1. Important: each high filing, with its Slack status (sent alerts are repeated so the day reads whole).
+2. Worth a look, not sent as alerts: each 8-K carrying item 7.01 or 8.01 that isn't high.
+3. Other new filings, counted by ticker and form, each form with what it is in plain words.
+4. Health: the SEC poll's runs in the window, and other tasks' failed runs.
 
 ``digests`` is the outbox, one row per New York date. The date is that of the latest 17:30 at or
 before the run, so "Run now" the next morning retries yesterday's digest rather than sending today's

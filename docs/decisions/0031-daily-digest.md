@@ -19,13 +19,13 @@ M5 adds news, most of which won't be pushed either (week 2). The PRD sets the sh
 
 **What it says**, in this order, with Slack's own date formatting (`<!date^…>`, in the reader's zone) and ET beside it, as alerts do:
 
-1. **Title:** "SentinelStream daily digest · Tue, Dec 8", and the window ("since 17:30 ET Mon").
-2. **High:** each high event in the window, with its ticker, what it is and its Slack status ("pushed 16:24 ET", "skipped: …"). The pushed alert is repeated here so the day reads as a whole.
-3. **Not pushed, worth a look:** each watchlist 8-K that carries item 7.01 or 8.01 and isn't already under High, with its items, acceptance time and SEC link. From week 2, a company's own press releases that weren't pushed (a lower-confidence ticker link, say) join this section.
-4. **Everything else, counted:** the other new events per ticker and kind ("AMZN: 3 Form 4 · ANT: 2 Form 144"). From week 2, news gets a count per ticker and the first few headlines.
-5. **Polls:** the SEC poll's runs in the window by outcome ("SEC polls: 288 of 288 succeeded, last at 17:25 ET"), and any other task's failed runs by name. A poll count well under what the window allows (12 an hour) is called out in words, since that is how a stopped scheduler shows itself.
+1. **Title:** "SentinelStream daily digest · Tue, Dec 8", and the window ("Filings by watchlist companies first seen since 17:30 ET Mon, Dec 7").
+2. **Important:** each high event in the window, with its ticker, what it is and its Slack status ("alert sent 16:24 ET", "alert not sent: …"). The sent alert is repeated here so the day reads as a whole.
+3. **Worth a look, not sent as alerts:** each watchlist 8-K that carries item 7.01 or 8.01 and isn't already under High, with its items, acceptance time and SEC link. From week 2, a company's own press releases that weren't pushed (a lower-confidence ticker link, say) join this section.
+4. **Other new filings, counted:** the other new events per ticker and kind, each form with what it is in plain words ("AMZN: Form 4 (insider transaction) × 3 · ANT: Form 144 (insider's planned sale)"). From week 2, news gets a count per ticker and the first few headlines.
+5. **Health:** the SEC poll's runs in the window by outcome ("SentinelStream checked SEC for new filings 288 times, all worked; last good check 17:25 ET"), and any other task's failed runs by name ("Other jobs that failed: …"). A poll count well under what the window allows (12 an hour) is called out in words, since that is how a stopped scheduler shows itself.
 
-A quiet day is one line where the sections would be ("Nothing new for the watchlist since 17:30 ET Mon"), plus the polls line, and is sent anyway. Lists are capped at 20 lines each, with "and N more", so the message stays within Slack's limits.
+A quiet day is one line where the sections would be ("No new filings by watchlist companies since 17:30 ET Mon, Dec 7"), plus the health line, and is sent anyway. Lists are capped at 20 lines each, with "and N more", so the message stays within Slack's limits.
 
 **No advice** (ground rule 7). The digest reports what was filed and published, in the same words as the Alerts list's descriptions. It never says what to do about it.
 
@@ -58,3 +58,5 @@ A run for a date that is already delivered ends `skipped`, so "Run now" or a rer
 - The digest depends on `events`, so it ships after `events` in week 1.
 - Each digest is stored with its window and message, so a test, or a question later, can see exactly what was sent and why.
 - A day's digest can't contain prices or returns; those stay on the pages that show them.
+
+**Wording, 2 Dec 2026.** After the first digest (1 Dec), the owner found it hard to read without knowing the app. Section titles now say what each holds ("Important", "Worth a look, not sent as alerts", "Other new filings", "Health"), forms carry a plain description ("Form 4 (insider transaction)"), and the polls line reads as a sentence. The content and the order are unchanged.
