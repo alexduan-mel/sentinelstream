@@ -9,7 +9,7 @@ import httpx
 
 from alerts.digest import digest_date_for, send_daily_digest
 from alerts.notifier import Digest, DigestItem, DigestPolls, NotifierError
-from alerts.slack import DIGEST_LINES, SlackNotifier, form_label, format_digest
+from alerts.slack import DIGEST_LINES, SlackNotifier, form_label, form_with_meaning, format_digest
 from ingestion.events import record_sec_events
 from ingestion.http import Pacer
 from orchestration.task_runs import TaskRun, enqueue_run
@@ -163,14 +163,19 @@ def test_the_digest_lists_high_then_worth_a_look_then_counts_then_polls(connect_
 
     text = format_digest(digest)
     assert text.startswith(
-        "*SentinelStream daily digest · Tue, Dec 8*\n_New for the watchlist since 17:30 ET Mon, Dec 7_"
+        "*SentinelStream daily digest · Tue, Dec 8*\n"
+        "_Filings by watchlist companies first seen since 17:30 ET Mon, Dec 7_"
     )
-    assert text.index("*High*") < text.index("*Not pushed, worth a look*") < text.index("*Everything else*")
-    assert "pushed 16:31 ET" in text
-    assert "AMZN: 2 Form 4 · NVDA: 1 Form 144" in text
+    assert text.index("*Important*") < text.index("*Worth a look") < text.index("*Other new filings*")
+    assert "alert sent 16:31 ET" in text
+    assert "AMZN: Form 4 (insider transaction) × 2 · NVDA: Form 144 (insider's planned sale)" in text
     assert "• *NVDA* · 8-K · Item 2.02" in text
-    assert "*SEC polls:* 3 of 4 succeeded (1 failed), last at 17:25 ET" in text
-    assert "*Failed runs:* ingest_prices (1)" in text
+    assert (
+        "*Health:* SentinelStream checked SEC for new filings 4 times, 3 worked (1 failed); last good check 17:25 ET."
+        in text
+    )
+    assert "Only 4 checks ran where about 288 were due (one every 5 minutes)" in text
+    assert "*Other jobs that failed:* ingest_prices (1)" in text
     assert "sent late" not in text
 
     [(day, start, end, status, attempts, error, message)] = _digests(conn)
@@ -197,9 +202,9 @@ def test_a_quiet_day_is_still_sent(connect_app_db) -> None:
     send_daily_digest(_run(conn), conn, notifier=notifier, now=NOW)
 
     text = format_digest(notifier.digests[0])
-    assert "Nothing new for the watchlist since 17:30 ET Mon, Dec 7." in text
-    assert "*SEC polls:* 0 of 0 succeeded" in text
-    assert "Only 0 SEC polls ran in this window, where about 288 were due" in text
+    assert "No new filings by watchlist companies since 17:30 ET Mon, Dec 7." in text
+    assert "*Health:* SentinelStream did not check SEC for new filings in this window." in text
+    assert "Only 0 checks ran where about 288 were due" in text
 
 
 def test_a_failed_send_stays_pending_and_the_next_digest_covers_both_days(connect_app_db) -> None:
@@ -261,6 +266,22 @@ def test_numbered_forms_are_called_forms_and_named_ones_keep_their_names() -> No
         "10-Q",
         "SC 13G",
     ]
+
+
+def test_forms_say_what_they_are_when_known() -> None:
+    assert form_with_meaning("4") == "Form 4 (insider transaction)"
+    assert form_with_meaning("10-Q") == "10-Q (quarterly report)"
+    assert form_with_meaning("SC 13G") == "SC 13G (5%+ shareholder)"
+    assert form_with_meaning("424B2") == "424B2"  # not listed: the name alone
+
+
+def test_health_line_on_a_day_where_every_check_worked() -> None:
+    digest = Digest(DAY, NOW - timedelta(days=1), NOW, False, (), (), (), DigestPolls(288, 288, 288, NOW))
+    text = format_digest(digest)
+    assert "No new filings by watchlist companies since 17:30 ET Mon, Dec 7." in text
+    assert text.endswith(
+        "*Health:* SentinelStream checked SEC for new filings 288 times, all worked; last good check 17:30 ET."
+    )
 
 
 def test_lists_are_capped_and_text_is_escaped() -> None:
