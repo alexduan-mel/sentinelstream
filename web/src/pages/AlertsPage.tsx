@@ -39,6 +39,7 @@ import {
   type FilingPage,
   type Materiality
 } from "../api/filings";
+import { listNews } from "../api/news";
 import { listTasks, type TaskDefinition } from "../api/tasks";
 import { AlertCell } from "../components/AlertCells";
 import { LoadError } from "../components/LoadError";
@@ -55,7 +56,7 @@ import {
 } from "../components/ListParts";
 import { AlertDetail, clearDetailCache } from "./AlertDetail";
 import { NewsView } from "./NewsView";
-import { formatClock, formatRelative, zoneLabel } from "../lib/time";
+import { dayKey, formatClock, formatRelative, US_EASTERN, zoneLabel } from "../lib/time";
 import { useTimeZone } from "../lib/timeZone";
 import { useNarrow } from "../lib/useNarrow";
 
@@ -342,7 +343,32 @@ export function AlertsPage() {
     },
     [setParams]
   );
-  const viewSwitch = <ViewSwitch value={view} onChange={switchTo} />;
+  // Today's High news, on the switch, so it is seen from the filings view too (owner's choice, 2 Dec).
+  const [newsHighToday, setNewsHighToday] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    const count = () => {
+      listNews({
+        tickers: [],
+        scope: "about",
+        importance: "high",
+        seenSince: dayKey(new Date().toISOString(), US_EASTERN),
+        limit: 1,
+        offset: 0
+      })
+        .then((page) => {
+          if (!cancelled) setNewsHighToday(page.total);
+        })
+        .catch(() => undefined);
+    };
+    count();
+    const timer = setInterval(count, POLL_LINE_REFRESH_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [view]);
+  const viewSwitch = <ViewSwitch value={view} onChange={switchTo} newsHighToday={newsHighToday} />;
   return view === "news" ? (
     <NewsView viewSwitch={viewSwitch} />
   ) : (

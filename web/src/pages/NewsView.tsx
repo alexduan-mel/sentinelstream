@@ -208,18 +208,21 @@ function PhoneRow({ story }: { story: NewsStory }) {
 
 /**
  * Watchlist news from Finnhub, newest first, one line per story (ADR 0032). By default only stories
- * about a company (its name leads the headline); "All mentions" adds those that only name it.
+ * judged High for a company they are about (its name leads the headline), as the filings view shows
+ * High filings; "All" shows every story, and "All mentions" adds those that only name a company.
  */
 export function NewsView({ viewSwitch }: { viewSwitch: ReactNode }) {
   const [params, setParams] = useSearchParams();
   const narrow = useNarrow();
   const { zone: timeZone } = useTimeZone();
   const search = params.toString();
-  const { tickers, scope, page } = useMemo(() => {
+  const { tickers, scope, importance, page } = useMemo(() => {
     const current = new URLSearchParams(search);
     return {
       tickers: current.getAll("ticker"),
       scope: (current.get("scope") === "all" ? "all" : "about") as NewsScope,
+      // High news by default, like High filings; "importance=all" shows every story.
+      importance: (current.get("importance") === "all" ? "all" : "high") as "high" | "all",
       page: Math.max(1, Number.parseInt(current.get("page") ?? "1", 10) || 1)
     };
   }, [search]);
@@ -252,8 +255,14 @@ export function NewsView({ viewSwitch }: { viewSwitch: ReactNode }) {
   );
 
   const query = useMemo(
-    () => ({ tickers, scope, limit: NEWS_PAGE_SIZE, offset: (page - 1) * NEWS_PAGE_SIZE }),
-    [tickers, scope, page]
+    () => ({
+      tickers,
+      scope,
+      importance: importance === "high" ? ("high" as const) : undefined,
+      limit: NEWS_PAGE_SIZE,
+      offset: (page - 1) * NEWS_PAGE_SIZE
+    }),
+    [tickers, scope, importance, page]
   );
   const cacheKey = useMemo(() => JSON.stringify(query), [query]);
 
@@ -319,8 +328,8 @@ export function NewsView({ viewSwitch }: { viewSwitch: ReactNode }) {
     [items, now, timeZone]
   );
   const total = news.data?.total ?? 0;
-  const filtered = tickers.length > 0 || scope !== "about";
-  const empty = filtered ? "No news matches these filters" : "No news yet";
+  const filtered = tickers.length > 0 || scope !== "about" || importance !== "high";
+  const empty = filtered ? "No news matches these filters" : "No High news yet";
   const poll = pollLine(poller, now, "News polling is off");
   const updated = news.at === null ? null : `Updated ${formatRelative(new Date(news.at), now)}`;
 
@@ -350,6 +359,15 @@ export function NewsView({ viewSwitch }: { viewSwitch: ReactNode }) {
       <div className="flex flex-wrap items-center justify-between gap-8">
         <Space size={8} wrap>
           {viewSwitch}
+          <Segmented<"high" | "all">
+            aria-label="Importance"
+            value={importance}
+            onChange={(value) => setFilter("importance", value === "high" ? null : value)}
+            options={[
+              { value: "high", label: "High" },
+              { value: "all", label: "All" }
+            ]}
+          />
           <Segmented<NewsScope>
             aria-label="Which stories"
             value={scope}

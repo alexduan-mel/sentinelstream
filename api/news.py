@@ -12,7 +12,7 @@ the default "all" also shows stories that only mention it (0.70 in the headline,
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
@@ -75,6 +75,11 @@ _ITEMS = f"""
     WHERE e.source = '{NEWS_SOURCE}'
       AND (cardinality(%(tickers)s::text[]) = 0 OR e.ticker = ANY(%(tickers)s::text[]))
       AND (NOT %(about)s OR e.link_confidence >= {ABOUT})
+      AND (%(seen_since)s::date IS NULL
+           OR e.first_seen_at >= %(seen_since)s::date::timestamp AT TIME ZONE 'America/New_York')
+      AND (NOT %(high)s OR EXISTS (
+            SELECT 1 FROM news_scores sc
+            WHERE sc.story_id = e.payload_ref::bigint AND sc.ticker = e.ticker AND sc.importance = 'high'))
     GROUP BY e.payload_ref
 """
 
@@ -84,13 +89,19 @@ def list_news(
     conn: DbConn,
     ticker: Annotated[list[str] | None, Query()] = None,
     scope: Literal["about", "all"] = "about",
+    importance: Literal["high"] | None = None,
+    seen_since: date | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> NewsPage:
-    """Stories newest first, filtered by watchlist ticker and by how surely they are about it."""
+    """Stories newest first, filtered by watchlist ticker, by how surely they are about it, by
+    importance (``high``: judged High for a filtered company), and by the New York day they were first
+    seen from. ``importance=high`` never shows history, which is never judged."""
     params: dict[str, Any] = {
         "tickers": [symbol.strip().upper() for symbol in ticker or [] if symbol.strip()],
         "about": scope == "about",
+        "high": importance == "high",
+        "seen_since": seen_since,
         "limit": limit,
         "offset": offset,
     }

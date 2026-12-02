@@ -44,6 +44,10 @@ export type NewsScope = "about" | "all";
 export type NewsFilters = {
   tickers: string[];
   scope: NewsScope;
+  /** "high": only stories judged High for a chosen company; undefined: all. */
+  importance?: "high";
+  /** A New York date ("YYYY-MM-DD"): only stories first seen from that day on. */
+  seenSince?: string;
   limit: number;
   offset: number;
 };
@@ -54,6 +58,8 @@ export function newsQuery(filters: NewsFilters): string {
   const params = new URLSearchParams();
   for (const ticker of filters.tickers) params.append("ticker", ticker);
   params.set("scope", filters.scope);
+  if (filters.importance) params.set("importance", filters.importance);
+  if (filters.seenSince) params.set("seen_since", filters.seenSince);
   params.set("limit", String(filters.limit));
   params.set("offset", String(filters.offset));
   return params.toString();
