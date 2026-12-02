@@ -50,6 +50,23 @@ class Alert:
 
 
 @dataclass(frozen=True)
+class NewsAlert:
+    """A news story judged important for a company it is about (ADR 0032)."""
+
+    story_id: int
+    ticker: str
+    headline: str
+    url: str | None
+    outlets: tuple[str, ...]
+    published_at: datetime
+    first_seen_at: datetime
+    event: str  # the kind of event, in plain words
+    reason: str
+    evidence: str | None
+    judged_by: str  # "Claude Haiku" or "keyword rules"
+
+
+@dataclass(frozen=True)
 class DigestItem:
     """One filing (later, one story) in a digest section."""
 
@@ -113,5 +130,8 @@ class Notifier(Protocol):
 
     def send_digest(self, digest: Digest) -> None:
         """Deliver the daily digest. Raises ``NotifierError`` if the channel did not accept it."""
+
+    def send_news(self, news: NewsAlert) -> None:
+        """Deliver one important news story. Raises ``NotifierError`` if the channel did not accept it."""
 
     def close(self) -> None: ...

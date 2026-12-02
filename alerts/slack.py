@@ -18,7 +18,16 @@ from datetime import datetime
 
 import httpx
 
-from alerts.notifier import Alert, Digest, DigestCount, DigestItem, DigestPolls, NotifierConfigError, NotifierError
+from alerts.notifier import (
+    Alert,
+    Digest,
+    DigestCount,
+    DigestItem,
+    DigestPolls,
+    NewsAlert,
+    NotifierConfigError,
+    NotifierError,
+)
 from ingestion.http import Pacer, send_with_retries
 from ingestion.market_calendar import NEW_YORK
 
@@ -74,6 +83,35 @@ def format_message(alert: Alert) -> str:
 
 def payload(alert: Alert) -> dict[str, object]:
     return {"text": format_message(alert), "unfurl_links": False, "unfurl_media": False}
+
+
+# --- news (ADR 0032) -------------------------------------------------------------------------------
+
+
+def _outlets(outlets: tuple[str, ...]) -> str:
+    if len(outlets) <= 2:
+        return " + ".join(outlets)
+    return f"{outlets[0]} + {len(outlets) - 1} more"
+
+
+def format_news(news: NewsAlert) -> str:
+    """A news alert: "News" first, so it can't be taken for a filing; what happened and the words it
+    rests on; when it was published and seen; and where to switch news alerts off. No advice."""
+    headline = _escape(news.headline)
+    title = f"<{news.url}|{headline}>" if news.url else headline
+    lines = [f"*News · {_escape(news.ticker)}* · {title}", f"{_escape(news.event)}: {_escape(news.reason)}"]
+    quote = f"“{_escape(news.evidence)}” · " if news.evidence else ""
+    lines.append(f"_{quote}judged by {news.judged_by}_")
+    when = f"Published {_clock(news.published_at)} · seen {_clock(news.first_seen_at)}"
+    if news.outlets:
+        when += f" · {_escape(_outlets(news.outlets))}"
+    lines.append(when)
+    lines.append("_News alerts can be switched off in the app: Alerts › News._")
+    return "\n".join(lines)
+
+
+def news_payload(news: NewsAlert) -> dict[str, object]:
+    return {"text": format_news(news), "unfurl_links": False, "unfurl_media": False}
 
 
 # --- the daily digest (ADR 0031) -------------------------------------------------------------------
@@ -250,6 +288,9 @@ class SlackNotifier:
 
     def send_digest(self, digest: Digest) -> None:
         self._post(digest_payload(digest))
+
+    def send_news(self, news: NewsAlert) -> None:
+        self._post(news_payload(news))
 
     def _post(self, body: dict[str, object]) -> None:
         try:

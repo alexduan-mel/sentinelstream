@@ -34,6 +34,7 @@ import {
   type DayRow
 } from "../components/ListParts";
 import { LoadError } from "../components/LoadError";
+import { NewsAlertsSwitch } from "../components/NewsAlertsSwitch";
 import { PageTitle } from "../components/PageTitle";
 import { EMPTY, Timestamp } from "../components/Timestamp";
 import { formatClock, formatRelative } from "../lib/time";
@@ -346,18 +347,21 @@ export function NewsView({ viewSwitch }: { viewSwitch: ReactNode }) {
         selected={tickers}
         onChange={(value) => setFilter("ticker", value)}
       />
-      <Space size={8} wrap>
-        {viewSwitch}
-        <Segmented<NewsScope>
-          aria-label="Which stories"
-          value={scope}
-          onChange={(value) => setFilter("scope", value === "about" ? null : value)}
-          options={[
-            { value: "about", label: "About the company" },
-            { value: "all", label: "All mentions" }
-          ]}
-        />
-      </Space>
+      <div className="flex flex-wrap items-center justify-between gap-8">
+        <Space size={8} wrap>
+          {viewSwitch}
+          <Segmented<NewsScope>
+            aria-label="Which stories"
+            value={scope}
+            onChange={(value) => setFilter("scope", value === "about" ? null : value)}
+            options={[
+              { value: "about", label: "About the company" },
+              { value: "all", label: "All mentions" }
+            ]}
+          />
+        </Space>
+        <NewsAlertsSwitch />
+      </div>
 
       {news.error ? (
         <LoadError message={news.error} onRetry={() => void load(true)} />

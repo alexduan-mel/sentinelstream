@@ -104,6 +104,7 @@ class RecordingNotifier:
 
     def __init__(self) -> None:
         self.sent: list = []
+        self.news: list = []
         self.fail_with: Exception | None = None
         self.closed = 0
 
@@ -111,6 +112,11 @@ class RecordingNotifier:
         if self.fail_with is not None:
             raise self.fail_with
         self.sent.append(alert)
+
+    def send_news(self, news) -> None:
+        if self.fail_with is not None:
+            raise self.fail_with
+        self.news.append(news)
 
     def close(self) -> None:
         self.closed += 1

@@ -20,6 +20,9 @@ Times: ``published_at`` is Finnhub's ``datetime``; ``known_at`` is the earlier o
 article was first seen. A time of exactly midnight UTC is a date without a time, so a live article
 is known when first seen and a backfilled one at the end of that day: late, never early.
 
+After storing, it judges new stories about a company (``alerts.news_importance``) and pushes the
+important ones to Slack behind the owner's off switch (``alerts.news_push``).
+
 A ticker's first poll stores what it finds as backfill, as the SEC poll does, so a new ticker's
 recent news is history rather than news. The run stops starting new tickers after ``TIME_BUDGET``,
 so it never holds the SEC poll for long; the rest wait for the next run.
@@ -38,7 +41,10 @@ from typing import Any
 
 from psycopg2.extensions import connection as Connection
 
+from alerts import slack
 from alerts.news_importance import Scorer, claude_scorer, score_news
+from alerts.news_push import deliver_news
+from alerts.notifier import Notifier
 from ingestion.events import NEWS, NEWS_SOURCE
 from ingestion.finnhub_client import FinnhubClient, FinnhubError
 from ingestion.market_calendar import NEW_YORK
@@ -448,6 +454,7 @@ def ingest_news(
     clock: Callable[[], float] = time.monotonic,
     make_scorer: Callable[[], Scorer] = claude_scorer,
     daily_limit: int | None = None,
+    notifier: Notifier | None = None,
 ) -> RunResult:
     symbols = watch_symbols(conn, run.tickers)
     meta: dict[str, Any] = {"errors": [], "tickers": {}}
@@ -518,6 +525,20 @@ def ingest_news(
         attempted += 1
         failed += 1
         meta["errors"].append(scoring.config_error)
+
+    # Push what was judged important to Slack, behind the off switch (ADR 0032, step 3a).
+    delivery = deliver_news(
+        conn,
+        channel=slack.CHANNEL,
+        make_notifier=slack.SlackNotifier.from_env if notifier is None else lambda: notifier,
+        run_id=run.id,
+        now=now,
+    )
+    meta["news_alerts"] = delivery.as_meta()
+    if delivery.errors:
+        attempted += 1
+        failed += 1
+        meta["errors"].extend(delivery.errors)
 
     if failed == 0:
         status = "succeeded"
