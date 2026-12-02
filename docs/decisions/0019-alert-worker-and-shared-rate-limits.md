@@ -76,7 +76,7 @@ RETURNING tokens;
 | --- | --- | --- | --- | --- |
 | `sec` | 2 | 5 a second | 7 in any second | 10 a second |
 | `massive` | 1 | 1 every 16 s | 4 in any minute | 5 a minute |
-| `finnhub` | 1 | 49 a minute | 50 in any minute | 60 a minute |
+| `finnhub` | 10 | 40 a minute | 50 in any minute | 60 a minute |
 
 SEC's average stays at today's 5 a second; Massive's drops from 5 to 3.75 a minute, so its runs are about a fifth slower. The settings are stored in the table, so a plan change is a migration, not a code change.
 
