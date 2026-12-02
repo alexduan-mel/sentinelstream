@@ -117,6 +117,13 @@ class RecordingNotifier:
 
 
 @pytest.fixture(autouse=True)
+def no_claude_key(monkeypatch) -> None:
+    """No test reaches the Claude API, even with a developer's key in the environment; a test that
+    needs the key set sets it itself."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def notifier(monkeypatch) -> RecordingNotifier:
     """Every test that polls SEC gets this instead of the real Slack notifier, so none reach Slack."""
     from alerts import slack
