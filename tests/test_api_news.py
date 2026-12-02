@@ -101,3 +101,23 @@ def test_a_judged_story_carries_its_most_important_score(signed_in_client, conne
     # History is never judged.
     release = "Nebius expands enterprise access to its AI Cloud through global partner ecosystem"
     assert stories[release]["history"] is True and stories[release]["score"] is None
+
+
+def test_high_only_and_seen_since(signed_in_client, connect_app_db) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from tests.test_news_importance import JUMPS, RecordingScorer, _live_news
+
+    _live_news(connect_app_db(), RecordingScorer())  # 103 judged High for NBIS; the rest is history or unlinked
+
+    high = signed_in_client.get("/api/news", params={"importance": "high"}).json()
+    assert _headlines(high) == [JUMPS] and high["total"] == 1
+    # High for NBIS, not for AMZN: the filter applies to the chosen company's score.
+    assert signed_in_client.get("/api/news", params={"importance": "high", "ticker": "AMZN"}).json()["total"] == 0
+
+    today = datetime.now(UTC).date()
+    since_today = signed_in_client.get("/api/news", params={"importance": "high", "seen_since": today}).json()
+    assert since_today["total"] == 1
+    tomorrow = today + timedelta(days=2)
+    assert signed_in_client.get("/api/news", params={"seen_since": tomorrow}).json()["total"] == 0
+    assert signed_in_client.get("/api/news", params={"importance": "medium"}).status_code == 422

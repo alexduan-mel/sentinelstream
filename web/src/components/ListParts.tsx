@@ -83,10 +83,13 @@ export type AlertsView = "filings" | "news";
 /** Filings or News: the Alerts page's two lists (ADR 0032). */
 export function ViewSwitch({
   value,
-  onChange
+  onChange,
+  newsHighToday = 0
 }: {
   value: AlertsView;
   onChange: (view: AlertsView) => void;
+  /** Stories judged High today (New York), shown on the News option so they aren't missed. */
+  newsHighToday?: number;
 }) {
   return (
     <Segmented<AlertsView>
@@ -95,7 +98,7 @@ export function ViewSwitch({
       onChange={onChange}
       options={[
         { value: "filings", label: "Filings" },
-        { value: "news", label: "News" }
+        { value: "news", label: newsHighToday > 0 ? `News · ${newsHighToday} High` : "News" }
       ]}
     />
   );

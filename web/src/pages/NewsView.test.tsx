@@ -117,10 +117,11 @@ function mockApi(page: NewsPage = { items: [release, roundUp], total: 2 }) {
   return fetchMock;
 }
 
+/** List requests, leaving out the switch's count of today's High news. */
 const newsCalls = (fetchMock: ReturnType<typeof mockApi>) =>
   fetchMock.mock.calls
     .map(([input]) => String(input))
-    .filter((url) => url.startsWith("/api/news?"));
+    .filter((url) => url.startsWith("/api/news?") && !url.includes("seen_since"));
 
 const lastNewsCall = (fetchMock: ReturnType<typeof mockApi>) => {
   const calls = newsCalls(fetchMock);
@@ -186,8 +187,8 @@ describe("News view", () => {
     const roundUpRow = screen.getByText(roundUp.headline).closest("tr") as HTMLElement;
     expect(within(roundUpRow).getByText("· Mentions")).toBeTruthy();
     expect(within(roundUpRow).getByText("History")).toBeTruthy();
-    // By default only stories about the company are asked for.
-    expect(newsCalls(fetchMock)[0]).toContain("scope=about");
+    // By default only High stories about the company are asked for.
+    expect(newsCalls(fetchMock)[0]).toContain("scope=about&importance=high");
     expect(screen.getByText(/Polls every 5 min/)).toBeTruthy();
   });
 
@@ -212,7 +213,7 @@ describe("News view", () => {
     renderPage("/?ticker=NBIS&materiality=all");
 
     await screen.findByText("No filings match these filters");
-    fireEvent.click(screen.getByRole("radio", { name: "News" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "News · 2 High" }));
 
     await screen.findByRole("link", { name: release.headline });
     expect(screen.getByTestId("where").textContent).toBe("/?ticker=NBIS&view=news");
@@ -226,12 +227,28 @@ describe("News view", () => {
     const fetchMock = mockApi({ items: [], total: 0 });
     renderPage();
 
-    await screen.findByText("No news yet");
+    await screen.findByText("No High news yet");
     fireEvent.click(screen.getByRole("radio", { name: "All mentions" }));
 
     await waitFor(() => expect(lastNewsCall(fetchMock)).toContain("scope=all"));
     expect(screen.getByTestId("where").textContent).toBe("/?view=news&scope=all");
     await screen.findByText("No news matches these filters");
+  });
+
+  it("shows every story with All, and counts today's High news on the switch", async () => {
+    const fetchMock = mockApi();
+    renderPage();
+
+    await screen.findByRole("link", { name: release.headline });
+    fireEvent.click(screen.getByRole("radio", { name: "All" }));
+
+    await waitFor(() => expect(lastNewsCall(fetchMock)).not.toContain("importance"));
+    expect(screen.getByTestId("where").textContent).toBe("/?view=news&importance=all");
+    const count = fetchMock.mock.calls
+      .map(([input]) => String(input))
+      .find((url) => url.includes("seen_since"));
+    expect(count).toMatch(/importance=high&seen_since=\d{4}-\d{2}-\d{2}&limit=1/);
+    expect(screen.getByRole("radio", { name: "News · 2 High" })).toBeTruthy();
   });
 
   it("switches Slack news alerts off, saying since when and that filings still go", async () => {
