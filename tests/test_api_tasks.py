@@ -86,6 +86,15 @@ def test_list_tasks_shows_seeded_definitions(signed_in_client) -> None:
     tasks = [task for task in tasks if task["task_id"] not in due_now]
     assert tasks == [
         {
+            "task_id": "check_market_bars",
+            "label": "Check market-wide bars",
+            "schedule_label": "Daily 08:00 ET",
+            "trigger_mode": "automatic",
+            "enabled": True,
+            "next_run_at": None,
+            "last_run": None,
+        },  # First scheduled at the next 08:00 ET.
+        {
             "task_id": "ingest_prices",
             "label": "Ingest daily price bars",
             "schedule_label": "Daily 05:00 ET",
