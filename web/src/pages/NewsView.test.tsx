@@ -3,7 +3,15 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 
-import { linkLabel, newsQuery, outletLabel, type NewsPage, type NewsStory } from "../api/news";
+import {
+  eventLabel,
+  linkLabel,
+  newsQuery,
+  outletLabel,
+  scoreHint,
+  type NewsPage,
+  type NewsStory
+} from "../api/news";
 import type { TaskDefinition } from "../api/tasks";
 import { installDomStubs } from "../test/dom";
 import { clearDetailCache } from "./AlertDetail";
@@ -44,7 +52,16 @@ const release: NewsStory = {
   published_at: "2026-12-01T10:00:00Z",
   first_seen_at: "2026-12-01T10:04:00Z",
   history: false,
-  links: [{ ticker: "NBIS", confidence: 1, method: "headline_start" }]
+  links: [{ ticker: "NBIS", confidence: 1, method: "headline_start" }],
+  score: {
+    ticker: "NBIS",
+    importance: "high",
+    event_type: "major_contract_or_partnership",
+    reason: "Nebius opened its AI Cloud to partners worldwide.",
+    evidence: "global partner ecosystem",
+    scorer: "claude",
+    fallback_reason: null
+  }
 };
 
 const roundUp: NewsStory = {
@@ -57,7 +74,8 @@ const roundUp: NewsStory = {
   published_at: "2026-12-01T09:00:00Z",
   first_seen_at: "2026-12-01T09:00:00Z",
   history: true,
-  links: [{ ticker: "AMZN", confidence: 0.7, method: "headline" }]
+  links: [{ ticker: "AMZN", confidence: 0.7, method: "headline" }],
+  score: null
 };
 
 const newsPoller: TaskDefinition = {
@@ -120,6 +138,25 @@ describe("news helpers", () => {
     expect(outletLabel(["Benzinga", "Yahoo"])).toBe("Benzinga + Yahoo");
     expect(outletLabel(["A", "B", "C"])).toBe("A + 2 more");
   });
+
+  it("explains a score in plain words, saying who judged it", () => {
+    expect(eventLabel("debt_or_share_offering")).toBe("Debt or share offering");
+    expect(eventLabel("something_new")).toBe("something_new");
+    expect(scoreHint(release.score!)).toEqual([
+      "Major contract or partnership: Nebius opened its AI Cloud to partners worldwide.",
+      "“global partner ecosystem”",
+      "Judged by Claude Haiku"
+    ]);
+    const byRules = {
+      ...release.score!,
+      scorer: "rules" as const,
+      evidence: null,
+      fallback_reason: "daily limit: 500 Claude scorings a day reached"
+    };
+    expect(scoreHint(byRules)[1]).toBe(
+      "Judged by keyword rules (daily limit: 500 Claude scorings a day reached)"
+    );
+  });
 });
 
 describe("News view", () => {
@@ -138,6 +175,22 @@ describe("News view", () => {
     // By default only stories about the company are asked for.
     expect(newsCalls(fetchMock)[0]).toContain("scope=about");
     expect(screen.getByText(/Polls every 5 min/)).toBeTruthy();
+  });
+
+  it("shows how important each story is, and why on hover", async () => {
+    mockApi();
+    renderPage();
+
+    const row = (await screen.findByRole("link", { name: release.headline })).closest(
+      "tr"
+    ) as HTMLElement;
+    const tag = within(row).getByText("High");
+    fireEvent.mouseEnter(tag);
+    expect(await screen.findByText("Judged by Claude Haiku")).toBeTruthy();
+    expect(screen.getByText("“global partner ecosystem”")).toBeTruthy();
+    // History is never judged, so it has no tag.
+    const historyRow = screen.getByText(roundUp.headline).closest("tr") as HTMLElement;
+    expect(within(historyRow).queryByText(/High|Medium|Low/)).toBeNull();
   });
 
   it("switches between filings and news, keeping the chosen companies", async () => {
