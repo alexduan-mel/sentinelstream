@@ -5,6 +5,21 @@ export type LinkMethod = "headline_start" | "cashtag" | "headline" | "summary";
 
 export type NewsLink = { ticker: string; confidence: number; method: LinkMethod };
 
+export type Importance = "high" | "medium" | "low";
+
+/** How important the story is for a company it is about (ADR 0032, step 2). */
+export type NewsScore = {
+  ticker: string;
+  importance: Importance;
+  event_type: string;
+  reason: string;
+  /** The words from the headline or summary that show the event. */
+  evidence: string | null;
+  scorer: "claude" | "rules";
+  /** Why the rules judged it instead of Claude, when they did. */
+  fallback_reason: string | null;
+};
+
 export type NewsStory = {
   id: number;
   headline: string;
@@ -17,6 +32,8 @@ export type NewsStory = {
   /** Loaded on the company's first poll, so never news to push. */
   history: boolean;
   links: NewsLink[];
+  /** null until judged, and always for history. */
+  score: NewsScore | null;
 };
 
 export type NewsPage = { items: NewsStory[]; total: number };
@@ -65,4 +82,37 @@ export function outletLabel(outlets: string[]): string {
   if (outlets.length === 0) return "";
   if (outlets.length <= 2) return outlets.join(" + ");
   return `${outlets[0]} + ${outlets.length - 1} more`;
+}
+
+const EVENT_LABELS: Record<string, string> = {
+  results: "Results",
+  guidance: "Guidance",
+  acquisition_or_merger: "Acquisition or merger",
+  leadership_change: "Leadership change",
+  debt_or_share_offering: "Debt or share offering",
+  buyback_or_dividend: "Buyback or dividend",
+  major_contract_or_partnership: "Major contract or partnership",
+  product_launch: "Product launch",
+  legal_or_regulatory: "Legal or regulatory",
+  layoffs_or_restructuring: "Layoffs or restructuring",
+  analyst_rating: "Analyst rating",
+  market_commentary: "Market commentary",
+  other: "Other"
+};
+
+/** The kind of event, in plain words. */
+export function eventLabel(eventType: string): string {
+  return EVENT_LABELS[eventType] ?? eventType;
+}
+
+/** What the importance tag explains on hover: what happened, the words it rests on, and who judged it. */
+export function scoreHint(score: NewsScore): string[] {
+  const lines = [`${eventLabel(score.event_type)}: ${score.reason}`];
+  if (score.evidence) lines.push(`“${score.evidence}”`);
+  lines.push(
+    score.scorer === "claude"
+      ? "Judged by Claude Haiku"
+      : `Judged by keyword rules${score.fallback_reason ? ` (${score.fallback_reason})` : ""}`
+  );
+  return lines;
 }

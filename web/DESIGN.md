@@ -100,9 +100,9 @@ Watchlist news from Finnhub (ADR 0032), on the Alerts page. A **Filings | News**
 
 - Title row, freshness and chips as for filings; the poll line is the news poll's ("Polls every 5 min · …", or "News polling is off").
 - A Segmented: **About the company** (default: the company leads the headline or is named as $TICKER) or **All mentions**, kept in the address (`scope=all`; the default is left out).
-- One table, newest first by publication, with the same day headings: Published (clock time; a muted "History" line for stories loaded with a company's first news) · Company (one line per linked company; "· Mentions" or "· In summary" muted when it isn't the subject, with the reason on hover) · Headline (a link to the article in a new tab, over a muted line of its summary) · Outlet ("Yahoo", "Benzinga + Yahoo", "Yahoo + 2 more").
+- One table, newest first by publication, with the same day headings: Published (clock time; a muted "History" line for stories loaded with a company's first news) · Company (one line per linked company; "· Mentions" or "· In summary" muted when it isn't the subject, with the reason on hover) · Headline (a link to the article in a new tab, over a muted line of its summary) · Outlet ("Yahoo", "Benzinga + Yahoo", "Yahoo + 2 more") · Importance (`High` amber, `Medium` and `Low` neutral; hovering shows the kind of event and reason, the quoted words, and "Judged by Claude Haiku" or "Judged by keyword rules (why)"; a muted dash for history, which is never judged, and for a story not judged yet).
 - Rows don't open a detail: the headline is the link. On a phone: "NBIS · Yahoo", the headline, then the clock time.
-- Empty: "No news yet", or "No news matches these filters". Importance and Slack status join in later M5 steps.
+- Empty: "No news yet", or "No news matches these filters". Slack status joins in a later M5 step.
 
 ### Alert detail (`/alerts/:accession`, reading pane)
 

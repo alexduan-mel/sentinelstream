@@ -267,6 +267,13 @@ How surely a news story is about a watchlist company, from where its name appear
 
 **See also:** News story
 
+### Importance (news)
+How much a news story matters for the company it is about: **High**, **Medium** or **Low**. Claude Haiku judges each new story that leads with a watchlist company, gives the kind of event and a one-line reason, and quotes the words it rests on; an answer whose quote isn't in the story is thrown away. When Claude can't judge a story, keyword rules do. Analyst ratings, price moves and opinion pieces are never High. History is not judged.
+
+**Example:** "Amazon.com, Inc. Announces Proposed Offering of $13 Billion Convertible Senior Notes" is High (a debt offering); "3 AI Stocks Trading At Least 41% Below Fair Value" is Low.
+
+**See also:** News story; Materiality
+
 ### Detection delay
 How long after EDGAR's acceptance time SentinelStream first saw a filing. Usually a few minutes, because EDGAR is checked every 5 minutes.
 

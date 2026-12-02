@@ -1,4 +1,5 @@
-"""Read-only list of watchlist news for the Alerts page's News view (ADR 0032).
+"""Read-only list of watchlist news for the Alerts page's News view (ADR 0032), with each story's
+importance once it has been judged.
 
 A page is the newest stories by ``known_at``, picked from the ``events`` index (ADR 0029) like the
 filings list, one line per story however many watchlist companies it is linked to. Each line shows
@@ -31,6 +32,19 @@ class NewsLink(BaseModel):
     method: Literal["headline_start", "cashtag", "headline", "summary"]
 
 
+class NewsScore(BaseModel):
+    """How important the story is for a company it is about (ADR 0032, step 2)."""
+
+    ticker: str
+    importance: Literal["high", "medium", "low"]
+    event_type: str
+    reason: str
+    evidence: str | None
+    scorer: Literal["claude", "rules"]
+    # Why the rules judged it instead of Claude, when they did.
+    fallback_reason: str | None
+
+
 class NewsStory(BaseModel):
     id: int
     headline: str
@@ -43,6 +57,9 @@ class NewsStory(BaseModel):
     # Loaded on the ticker's first poll (or a backfill), so never news to push.
     history: bool
     links: list[NewsLink]
+    # The most important current score among the companies it is about. None until judged, and
+    # always for history, which is never judged.
+    score: NewsScore | None
 
 
 class NewsPage(BaseModel):
@@ -87,7 +104,7 @@ def list_news(
                 ORDER BY known_at DESC, first_id DESC
                 LIMIT %(limit)s OFFSET %(offset)s)
             SELECT s.id, first_item.headline, first_item.summary, first_item.url, outlets.names, s.item_count,
-                   s.first_published_at, s.first_seen_at, s.is_backfill, links.rows
+                   s.first_published_at, s.first_seen_at, s.is_backfill, links.rows, score.row
             FROM page p
             JOIN news_stories s ON s.id = p.story_id
             CROSS JOIN LATERAL (
@@ -104,6 +121,13 @@ def list_news(
                                  ORDER BY l.link_confidence DESC, l.ticker) AS rows
                 FROM news_links l WHERE l.story_id = s.id
             ) links
+            LEFT JOIN LATERAL (
+                SELECT jsonb_build_array(sc.ticker, sc.importance, sc.event_type, sc.reason, sc.evidence,
+                                         sc.scorer, sc.fallback_reason) AS row
+                FROM news_scores sc WHERE sc.story_id = s.id
+                ORDER BY CASE sc.importance WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, sc.scored_at DESC
+                LIMIT 1
+            ) score ON TRUE
             ORDER BY p.known_at DESC, p.first_id DESC
             """,
             params,
@@ -124,4 +148,8 @@ def _story(row: tuple[Any, ...]) -> NewsStory:
         first_seen_at=row[7],
         history=row[8],
         links=[NewsLink(ticker=t, confidence=float(c), method=m) for t, c, m in row[9] or []],
+        score=None if row[10] is None else NewsScore(**dict(zip(_SCORE_FIELDS, row[10], strict=True))),
     )
+
+
+_SCORE_FIELDS = ("ticker", "importance", "event_type", "reason", "evidence", "scorer", "fallback_reason")

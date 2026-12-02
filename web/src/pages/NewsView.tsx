@@ -6,6 +6,7 @@ import {
   Segmented,
   Space,
   Table,
+  Tag,
   Tooltip,
   Typography,
   type TableColumnsType
@@ -19,6 +20,7 @@ import {
   listNews,
   NEWS_POLL_TASK,
   outletLabel,
+  scoreHint,
   type NewsPage,
   type NewsScope,
   type NewsStory
@@ -33,7 +35,7 @@ import {
 } from "../components/ListParts";
 import { LoadError } from "../components/LoadError";
 import { PageTitle } from "../components/PageTitle";
-import { Timestamp } from "../components/Timestamp";
+import { EMPTY, Timestamp } from "../components/Timestamp";
 import { formatClock, formatRelative } from "../lib/time";
 import { useTimeZone } from "../lib/timeZone";
 import { useNarrow } from "../lib/useNarrow";
@@ -99,6 +101,44 @@ function Links({ story }: { story: NewsStory }) {
   );
 }
 
+/** High in amber, as for filings; Medium and Low neutral. The reason, quote and judge show on hover.
+ *  History is never judged; a new story waits for the next poll's judgement. */
+function ImportanceCell({ story }: { story: NewsStory }) {
+  const score = story.score;
+  if (!score) {
+    return (
+      <Tooltip
+        title={
+          story.history
+            ? "History is not judged"
+            : "Not judged yet: stories about a company are judged by the next news poll"
+        }
+      >
+        <span className="cursor-help text-text-muted">{EMPTY}</span>
+      </Tooltip>
+    );
+  }
+  const label = { high: "High", medium: "Medium", low: "Low" }[score.importance];
+  return (
+    <Tooltip
+      title={
+        <>
+          {scoreHint(score).map((line) => (
+            <div key={line}>{line}</div>
+          ))}
+        </>
+      }
+    >
+      <Tag
+        className="sentinel-tag cursor-help"
+        color={score.importance === "high" ? "warning" : "default"}
+      >
+        {label}
+      </Tag>
+    </Tooltip>
+  );
+}
+
 const storyColumns: TableColumnsType<NewsStory> = [
   {
     title: "Published",
@@ -117,6 +157,12 @@ const storyColumns: TableColumnsType<NewsStory> = [
   },
   { title: "Company", key: "links", width: 150, render: (_, story) => <Links story={story} /> },
   { title: "Headline", key: "headline", render: (_, story) => <Headline story={story} /> },
+  {
+    title: "Importance",
+    key: "importance",
+    width: 110,
+    render: (_, story) => <ImportanceCell story={story} />
+  },
   {
     title: "Outlet",
     key: "outlets",
@@ -148,9 +194,12 @@ function PhoneRow({ story }: { story: NewsStory }) {
         {[who, outlet].filter(Boolean).join(" · ")}
       </div>
       <Headline story={story} />
-      <div className="mt-4 text-secondary text-text-muted">
-        {formatClock(story.published_at, undefined, zone).text}
-        {story.history && " · History"}
+      <div className="mt-4 flex flex-wrap items-center gap-x-8 text-secondary text-text-muted">
+        <span>
+          {formatClock(story.published_at, undefined, zone).text}
+          {story.history && " · History"}
+        </span>
+        {story.score && <ImportanceCell story={story} />}
       </div>
     </div>
   );

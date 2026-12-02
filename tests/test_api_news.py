@@ -71,3 +71,33 @@ def test_pages_and_a_bad_scope(signed_in_client, connect_app_db) -> None:
 def test_news_never_reaches_the_filings_list(signed_in_client, connect_app_db) -> None:
     _seed(connect_app_db)
     assert signed_in_client.get("/api/filings").json()["total"] == 0
+
+
+def test_a_judged_story_carries_its_most_important_score(signed_in_client, connect_app_db) -> None:
+    from tests.test_news_importance import JUMPS, RecordingScorer, _live_news
+
+    conn = connect_app_db()
+    _live_news(conn, RecordingScorer())
+    # A second, lower score for another company: the most important one is shown.
+    with conn.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO news_scores (story_id, ticker, scorer, version, about_company, event_type, importance, "
+            "reason) SELECT story_id, 'NVDA', 'rules', 1, true, 'other', 'low', 'No event word in the headline.' "
+            "FROM news_scores"
+        )
+    conn.commit()
+
+    stories = {s["headline"]: s for s in signed_in_client.get("/api/news").json()["items"]}
+
+    assert stories[JUMPS]["score"] == {
+        "ticker": "NBIS",
+        "importance": "high",
+        "event_type": "major_contract_or_partnership",
+        "reason": "Nebius signed a multiyear GPU deal and widened its partner network.",
+        "evidence": "Multiyear GPU Deal",
+        "scorer": "claude",
+        "fallback_reason": None,
+    }
+    # History is never judged.
+    release = "Nebius expands enterprise access to its AI Cloud through global partner ecosystem"
+    assert stories[release]["history"] is True and stories[release]["score"] is None
