@@ -88,10 +88,24 @@ const newsPoller: TaskDefinition = {
   last_run: null
 };
 
+let newsAlerts = {
+  enabled: true,
+  updated_at: null as string | null,
+  updated_by: null as string | null
+};
+
 function mockApi(page: NewsPage = { items: [release, roundUp], total: 2 }) {
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+  newsAlerts = { enabled: true, updated_at: null, updated_by: null };
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+    if (url === "/api/settings/news-alerts") {
+      if (init?.method === "PUT") {
+        const { enabled } = JSON.parse(String(init.body)) as { enabled: boolean };
+        newsAlerts = { enabled, updated_at: "2026-12-02T15:20:00Z", updated_by: "admin" };
+      }
+      return json(newsAlerts);
+    }
     if (url === "/api/filings/facets")
       return json({ tickers: ["AMZN", "NBIS", "NVDA"], form_types: [] });
     if (url.startsWith("/api/news?")) return json(page);
@@ -218,6 +232,23 @@ describe("News view", () => {
     await waitFor(() => expect(lastNewsCall(fetchMock)).toContain("scope=all"));
     expect(screen.getByTestId("where").textContent).toBe("/?view=news&scope=all");
     await screen.findByText("No news matches these filters");
+  });
+
+  it("switches Slack news alerts off, saying since when and that filings still go", async () => {
+    const fetchMock = mockApi();
+    renderPage();
+
+    const toggle = await screen.findByRole("switch", { name: "Slack news alerts" });
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
+    fireEvent.click(toggle);
+
+    expect(
+      await screen.findByText(/Off since .* \(admin\); filings still go to Slack/)
+    ).toBeTruthy();
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
+    expect(put?.[0]).toBe("/api/settings/news-alerts");
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({ enabled: false });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
   });
 
   it("shows filings, not news, when a filing is open", async () => {

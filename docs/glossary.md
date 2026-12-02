@@ -274,6 +274,11 @@ How much a news story matters for the company it is about: **High**, **Medium** 
 
 **See also:** News story; Materiality
 
+### Slack news alerts
+Important news sent to Slack: a story Claude Haiku (or the keyword rules) judged High for a watchlist company it is about, at most 3 per company each New York day, and only while the switch on the News view is on. Each message starts with "News" so it can't be taken for a filing, and says why it matters with the words it rests on. Turning the switch off stops the next message; turning it back on sends nothing that was skipped meanwhile. Filing alerts are not affected.
+
+**See also:** Importance (news); News story; Alert
+
 ### Detection delay
 How long after EDGAR's acceptance time SentinelStream first saw a filing. Usually a few minutes, because EDGAR is checked every 5 minutes.
 

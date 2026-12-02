@@ -59,6 +59,23 @@ EventType = Literal[
 ]
 Importance = Literal["high", "medium", "low"]
 
+# The kinds of event in plain words, for Slack and the digest (the web app has its own copy).
+EVENT_LABELS = {
+    "results": "Results",
+    "guidance": "Guidance",
+    "acquisition_or_merger": "Acquisition or merger",
+    "leadership_change": "Leadership change",
+    "debt_or_share_offering": "Debt or share offering",
+    "buyback_or_dividend": "Buyback or dividend",
+    "major_contract_or_partnership": "Major contract or partnership",
+    "product_launch": "Product launch",
+    "legal_or_regulatory": "Legal or regulatory",
+    "layoffs_or_restructuring": "Layoffs or restructuring",
+    "analyst_rating": "Analyst rating",
+    "market_commentary": "Market commentary",
+    "other": "Other",
+}
+
 
 class Judgement(BaseModel):
     """What Claude returns for one story."""
