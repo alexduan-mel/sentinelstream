@@ -1,0 +1,177 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+
+import { linkLabel, newsQuery, outletLabel, type NewsPage, type NewsStory } from "../api/news";
+import type { TaskDefinition } from "../api/tasks";
+import { installDomStubs } from "../test/dom";
+import { clearDetailCache } from "./AlertDetail";
+import { AlertsPage, clearListCache } from "./AlertsPage";
+import { clearNewsCache } from "./NewsView";
+
+function Where() {
+  const location = useLocation();
+  return (
+    <div data-testid="where">
+      {location.pathname}
+      {location.search}
+    </div>
+  );
+}
+
+function renderPage(entry = "/?view=news") {
+  return render(
+    <MemoryRouter initialEntries={[entry]}>
+      <Routes>
+        <Route element={<AlertsPage />}>
+          <Route path="/" element={null} />
+          <Route path="/alerts/:accessionNo" element={null} />
+        </Route>
+      </Routes>
+      <Where />
+    </MemoryRouter>
+  );
+}
+
+const release: NewsStory = {
+  id: 11,
+  headline: "Nebius expands enterprise access to its AI Cloud through global partner ecosystem",
+  summary: "AMSTERDAM -- Nebius (NASDAQ: NBIS) today announced",
+  url: "https://finnhub.io/api/news?id=101",
+  outlets: ["Benzinga", "Yahoo"],
+  item_count: 2,
+  published_at: "2026-12-01T10:00:00Z",
+  first_seen_at: "2026-12-01T10:04:00Z",
+  history: false,
+  links: [{ ticker: "NBIS", confidence: 1, method: "headline_start" }]
+};
+
+const roundUp: NewsStory = {
+  id: 12,
+  headline: "Stock Market Today: Dow Up As Amazon Unveils Open AI Model",
+  summary: null,
+  url: null,
+  outlets: ["Yahoo"],
+  item_count: 1,
+  published_at: "2026-12-01T09:00:00Z",
+  first_seen_at: "2026-12-01T09:00:00Z",
+  history: true,
+  links: [{ ticker: "AMZN", confidence: 0.7, method: "headline" }]
+};
+
+const newsPoller: TaskDefinition = {
+  task_id: "ingest_news",
+  label: "Ingest watchlist news",
+  schedule_label: "Every 5 min",
+  trigger_mode: "automatic",
+  enabled: true,
+  next_run_at: null,
+  last_run: null
+};
+
+function mockApi(page: NewsPage = { items: [release, roundUp], total: 2 }) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+    if (url === "/api/filings/facets")
+      return json({ tickers: ["AMZN", "NBIS", "NVDA"], form_types: [] });
+    if (url.startsWith("/api/news?")) return json(page);
+    if (url.startsWith("/api/filings?")) return json({ items: [], total: 0 });
+    if (url === "/api/tasks") return json([newsPoller]);
+    return new Response("{}", { status: 404 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+const newsCalls = (fetchMock: ReturnType<typeof mockApi>) =>
+  fetchMock.mock.calls
+    .map(([input]) => String(input))
+    .filter((url) => url.startsWith("/api/news?"));
+
+const lastNewsCall = (fetchMock: ReturnType<typeof mockApi>) => {
+  const calls = newsCalls(fetchMock);
+  return calls[calls.length - 1];
+};
+
+beforeAll(installDomStubs);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  clearListCache();
+  clearDetailCache();
+  clearNewsCache();
+});
+
+describe("news helpers", () => {
+  it("builds the query and labels links and outlets in plain words", () => {
+    expect(newsQuery({ tickers: ["NVDA", "AMZN"], scope: "about", limit: 50, offset: 50 })).toBe(
+      "ticker=NVDA&ticker=AMZN&scope=about&limit=50&offset=50"
+    );
+    expect(linkLabel({ ticker: "NVDA", confidence: 1, method: "cashtag" })).toEqual({
+      label: "About",
+      why: "The story names $NVDA"
+    });
+    expect(linkLabel({ ticker: "NVDA", confidence: 0.4, method: "summary" }).label).toBe(
+      "In summary"
+    );
+    expect(outletLabel(["Yahoo"])).toBe("Yahoo");
+    expect(outletLabel(["Benzinga", "Yahoo"])).toBe("Benzinga + Yahoo");
+    expect(outletLabel(["A", "B", "C"])).toBe("A + 2 more");
+  });
+});
+
+describe("News view", () => {
+  it("lists stories with their companies, links and outlets", async () => {
+    const fetchMock = mockApi();
+    renderPage();
+
+    const link = await screen.findByRole("link", { name: release.headline });
+    expect(link.getAttribute("href")).toBe(release.url);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(screen.getByText("Benzinga + Yahoo")).toBeTruthy();
+    // A company that isn't the subject says so; history is marked.
+    const roundUpRow = screen.getByText(roundUp.headline).closest("tr") as HTMLElement;
+    expect(within(roundUpRow).getByText("· Mentions")).toBeTruthy();
+    expect(within(roundUpRow).getByText("History")).toBeTruthy();
+    // By default only stories about the company are asked for.
+    expect(newsCalls(fetchMock)[0]).toContain("scope=about");
+    expect(screen.getByText(/Polls every 5 min/)).toBeTruthy();
+  });
+
+  it("switches between filings and news, keeping the chosen companies", async () => {
+    const fetchMock = mockApi();
+    renderPage("/?ticker=NBIS&materiality=all");
+
+    await screen.findByText("No filings match these filters");
+    fireEvent.click(screen.getByRole("radio", { name: "News" }));
+
+    await screen.findByRole("link", { name: release.headline });
+    expect(screen.getByTestId("where").textContent).toBe("/?ticker=NBIS&view=news");
+    expect(lastNewsCall(fetchMock)).toContain("ticker=NBIS");
+
+    fireEvent.click(screen.getByRole("radio", { name: "Filings" }));
+    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/?ticker=NBIS"));
+  });
+
+  it("asks for all mentions when chosen, and says so when nothing matches", async () => {
+    const fetchMock = mockApi({ items: [], total: 0 });
+    renderPage();
+
+    await screen.findByText("No news yet");
+    fireEvent.click(screen.getByRole("radio", { name: "All mentions" }));
+
+    await waitFor(() => expect(lastNewsCall(fetchMock)).toContain("scope=all"));
+    expect(screen.getByTestId("where").textContent).toBe("/?view=news&scope=all");
+    await screen.findByText("No news matches these filters");
+  });
+
+  it("shows filings, not news, when a filing is open", async () => {
+    const fetchMock = mockApi();
+    renderPage("/alerts/0001045810-26-000001?view=news");
+
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(0));
+    expect(newsCalls(fetchMock)).toEqual([]);
+  });
+});

@@ -1,0 +1,73 @@
+"""The News view's list (ADR 0032, step 1b): stories from the events index, filtered by company."""
+
+from __future__ import annotations
+
+from ingestion.news import ingest_news
+from tests.test_news import NBIS_NEWS, NOW, FakeFinnhub, _item, _run, _watch
+
+AMAZON_DEAL = "Amazon and Nebius sign GPU capacity deal"
+
+
+def _seed(connect_app_db) -> None:
+    conn = connect_app_db()
+    _watch(conn, "NBIS", "AMZN")
+    fake = FakeFinnhub({"NBIS": NBIS_NEWS, "AMZN": [_item(201, AMAZON_DEAL, "2026-12-01T12:00:00+00:00")]})
+    ingest_news(_run(conn), conn, finnhub=fake.client(), now=NOW)
+
+
+def _headlines(page: dict) -> list[str]:
+    return [story["headline"] for story in page["items"]]
+
+
+def test_news_needs_a_session(api_client) -> None:
+    assert api_client.get("/api/news").status_code == 401
+
+
+def test_stories_about_a_company_by_default_newest_first(signed_in_client, connect_app_db) -> None:
+    _seed(connect_app_db)
+
+    page = signed_in_client.get("/api/news").json()
+
+    # Vestis names no watchlist company, so it has no event and never shows.
+    assert _headlines(page) == [
+        "Nebius Jumps 8% on Multiyear GPU Deal and Expanded Partner Network",
+        AMAZON_DEAL,
+        "Nebius expands enterprise access to its AI Cloud through global partner ecosystem",
+    ]
+    assert page["total"] == 3
+    release = page["items"][2]
+    assert release["outlets"] == ["Benzinga", "Yahoo"] and release["item_count"] == 2
+    assert release["summary"] == "AMSTERDAM -- Nebius (NASDAQ: NBIS) today announced"
+    assert release["url"] == "https://finnhub.io/api/news?id=101"
+    assert release["published_at"] == "2026-12-01T10:00:00Z"
+    assert release["history"] is True  # the ticker's first poll
+    assert page["items"][1]["links"] == [
+        {"ticker": "AMZN", "confidence": 1.0, "method": "headline_start"},
+        {"ticker": "NBIS", "confidence": 0.7, "method": "headline"},
+    ]
+
+
+def test_the_company_filter_and_scope_apply_to_the_same_link(signed_in_client, connect_app_db) -> None:
+    _seed(connect_app_db)
+
+    # Nebius leads two stories; the Amazon deal only mentions it.
+    about = signed_in_client.get("/api/news", params={"ticker": "nbis"}).json()
+    assert AMAZON_DEAL not in _headlines(about) and about["total"] == 2
+    mentions = signed_in_client.get("/api/news", params={"ticker": "NBIS", "scope": "all"}).json()
+    assert AMAZON_DEAL in _headlines(mentions) and mentions["total"] == 3
+
+    amazon = signed_in_client.get("/api/news", params={"ticker": "AMZN"}).json()
+    assert _headlines(amazon) == [AMAZON_DEAL]
+
+
+def test_pages_and_a_bad_scope(signed_in_client, connect_app_db) -> None:
+    _seed(connect_app_db)
+
+    second = signed_in_client.get("/api/news", params={"limit": 2, "offset": 2}).json()
+    assert second["total"] == 3 and len(second["items"]) == 1
+    assert signed_in_client.get("/api/news", params={"scope": "some"}).status_code == 422
+
+
+def test_news_never_reaches_the_filings_list(signed_in_client, connect_app_db) -> None:
+    _seed(connect_app_db)
+    assert signed_in_client.get("/api/filings").json()["total"] == 0

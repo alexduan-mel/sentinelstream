@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode
+} from "react";
 import { Link, useLocation, useMatch, useNavigate, useSearchParams } from "react-router-dom";
 import dayjs from "dayjs";
 import {
@@ -36,8 +44,18 @@ import { AlertCell } from "../components/AlertCells";
 import { LoadError } from "../components/LoadError";
 import { PageTitle } from "../components/PageTitle";
 import { EMPTY, Timestamp } from "../components/Timestamp";
+import {
+  CompanyChips,
+  DayHeading,
+  isDay,
+  ViewSwitch,
+  withDayHeadings,
+  type AlertsView,
+  type DayRow
+} from "../components/ListParts";
 import { AlertDetail, clearDetailCache } from "./AlertDetail";
-import { dayHeading, dayKey, formatClock, formatRelative, zoneLabel } from "../lib/time";
+import { NewsView } from "./NewsView";
+import { formatClock, formatRelative, zoneLabel } from "../lib/time";
 import { useTimeZone } from "../lib/timeZone";
 import { useNarrow } from "../lib/useNarrow";
 
@@ -148,32 +166,7 @@ const filingColumns: TableColumnsType<Filing> = [
   }
 ];
 
-/** A heading row that starts each calendar day (in the zone shown) within the page. */
-type DayRow = { day: string; label: string };
 type Row = Filing | DayRow;
-
-function isDay(row: Row): row is DayRow {
-  return "day" in row;
-}
-
-/** The filings with a heading before the first filing of each day. They arrive newest first. */
-function withDayHeadings<T extends { accepted_at: string }>(
-  filings: T[],
-  now: Date,
-  zone: string
-): (T | DayRow)[] {
-  const rows: (T | DayRow)[] = [];
-  let current: string | null = null;
-  for (const filing of filings) {
-    const day = dayKey(filing.accepted_at, zone);
-    if (day !== current) {
-      rows.push({ day, label: dayHeading(filing.accepted_at, now, zone) });
-      current = day;
-    }
-    rows.push(filing);
-  }
-  return rows;
-}
 
 /** The filing columns, with a day row spanning all of them and showing its heading. */
 const columns: TableColumnsType<Row> = filingColumns.map((column, index) => ({
@@ -184,54 +177,6 @@ const columns: TableColumnsType<Row> = filingColumns.map((column, index) => ({
     return column.render ? column.render(value, row, rowIndex) : (value as string);
   }
 })) as TableColumnsType<Row>;
-
-function DayHeading({ label }: { label: string }) {
-  return <span className="text-secondary font-medium text-text-secondary">{label}</span>;
-}
-
-/**
- * One chip per watchlist company, so narrowing to a company is one click. Each chip toggles, so
- * several can be on; "All companies" clears them.
- */
-function CompanyChips({
-  options,
-  selected,
-  onChange
-}: {
-  options: string[];
-  selected: string[];
-  onChange: (tickers: string[]) => void;
-}) {
-  // A ticker in the address but no longer on the watchlist still shows, so it can be turned off.
-  const shown = [...options, ...selected.filter((ticker) => !options.includes(ticker))];
-  const chip = (label: string, pressed: boolean, onClick: () => void) => (
-    <button
-      key={label}
-      type="button"
-      aria-pressed={pressed}
-      onClick={onClick}
-      className={`h-24 cursor-pointer rounded border border-solid px-8 text-body ${
-        pressed
-          ? "border-semantic-info bg-state-selected text-text-primary"
-          : "border-border-default bg-transparent text-text-secondary hover:bg-state-hover"
-      }`}
-    >
-      {label}
-    </button>
-  );
-  return (
-    <div role="group" aria-label="Companies" className="flex flex-wrap items-center gap-4">
-      {chip("All companies", selected.length === 0, () => onChange([]))}
-      {shown.map((ticker) =>
-        chip(ticker, selected.includes(ticker), () =>
-          onChange(
-            selected.includes(ticker) ? selected.filter((t) => t !== ticker) : [...selected, ticker]
-          )
-        )
-      )}
-    </div>
-  );
-}
 
 function DetailsLink({ accessionNo }: { accessionNo: string }) {
   const { search } = useLocation();
@@ -375,11 +320,42 @@ function readFilters(params: URLSearchParams): Filters {
 }
 
 /**
+ * The Alerts page: SEC filings by default, or watchlist news with ``?view=news`` (ADR 0032). An open
+ * filing (``/alerts/:accession``) always shows the filings view, whose list stays loaded under it.
+ */
+export function AlertsPage() {
+  const [params, setParams] = useSearchParams();
+  const openMatch = useMatch("/alerts/:accessionNo");
+  const view: AlertsView = params.get("view") === "news" && !openMatch ? "news" : "filings";
+  // Switching keeps the company chips and drops the other view's filters and page.
+  const switchTo = useCallback(
+    (next: AlertsView) => {
+      setParams(
+        (current) => {
+          const kept = new URLSearchParams();
+          for (const ticker of current.getAll("ticker")) kept.append("ticker", ticker);
+          if (next === "news") kept.set("view", "news");
+          return kept;
+        },
+        { replace: true }
+      );
+    },
+    [setParams]
+  );
+  const viewSwitch = <ViewSwitch value={view} onChange={switchTo} />;
+  return view === "news" ? (
+    <NewsView viewSwitch={viewSwitch} />
+  ) : (
+    <FilingsView viewSwitch={viewSwitch} />
+  );
+}
+
+/**
  * Every stored SEC filing, newest first, with its materiality and Slack delivery. Opening one slides
  * its detail in beside a narrow list (``/alerts/:accession``); the list stays loaded underneath, so
  * closing the detail is instant and keeps your place (DESIGN.md, Alerts).
  */
-export function AlertsPage() {
+function FilingsView({ viewSwitch }: { viewSwitch: ReactNode }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [params, setParams] = useSearchParams();
@@ -515,7 +491,10 @@ export function AlertsPage() {
   }, []);
 
   const items = useMemo(() => filings.data?.items ?? [], [filings.data]);
-  const rows = useMemo(() => withDayHeadings(items, now, timeZone), [items, now, timeZone]);
+  const rows = useMemo(
+    () => withDayHeadings(items, now, timeZone, (filing) => filing.accepted_at),
+    [items, now, timeZone]
+  );
   const total = filings.data?.total ?? 0;
   const lastPage = Math.max(1, Math.ceil(total / FILINGS_PAGE_SIZE));
   const index = openAccession ? items.findIndex((f) => f.accession_no === openAccession) : -1;
@@ -684,6 +663,7 @@ export function AlertsPage() {
       />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Space size={8} wrap>
+          {viewSwitch}
           <Segmented<MaterialityFilter>
             value={materiality}
             onChange={(value) => setFilter("materiality", value === "high" ? null : value)}
