@@ -23,6 +23,8 @@ from alerts.notifier import (
     Digest,
     DigestCount,
     DigestItem,
+    DigestNews,
+    DigestNewsCount,
     DigestPolls,
     NewsAlert,
     NotifierConfigError,
@@ -157,7 +159,7 @@ def _clock(when: datetime) -> str:
     return f"{local:%H:%M} ET"
 
 
-def _delivery(item: DigestItem) -> str:
+def _delivery(item: DigestItem | DigestNews) -> str:
     if item.delivery == "delivered" and item.delivered_at is not None:
         return f"alert sent {_clock(item.delivered_at)}"
     if item.delivery == "skipped":
@@ -195,9 +197,11 @@ def format_digest(digest: Digest) -> str:
     title = f"*SentinelStream daily digest · {day:%a}, {day:%b} {day.day}*"
     if digest.late:
         title += f" · sent late, at {_clock(digest.window_end)}"
-    lines = [title, f"_Filings by watchlist companies first seen since {since}_"]
+    lines = [title, f"_Filings and news about watchlist companies first seen since {since}_"]
 
     if digest.quiet:
+        lines += ["", f"No new filings or news about watchlist companies since {since}."]
+    elif digest.no_filings:
         lines += ["", f"No new filings by watchlist companies since {since}."]
     if digest.high:
         lines += [
@@ -217,6 +221,21 @@ def format_digest(digest: Digest) -> str:
         if len(counts) > DIGEST_LINES:
             shown += f" · and {len(counts) - DIGEST_LINES} more"
         lines += ["", "*Other new filings* (counted only; listed on the Alerts page)", shown]
+    if digest.news_high:
+        lines += [
+            "",
+            "*Important news* (judged High; each says whether its alert was sent)",
+            *_capped([_news_line(item, with_delivery=True) for item in digest.news_high]),
+        ]
+    if digest.news_worth:
+        lines += [
+            "",
+            "*News worth a look* (judged Medium, not sent as alerts)",
+            *_capped([_news_line(item, with_delivery=False) for item in digest.news_worth]),
+        ]
+    if digest.news_counts:
+        counted = " · ".join(_news_count(c) for c in digest.news_counts[:DIGEST_LINES])
+        lines += ["", "*Other news about the companies* (counted only; on the Alerts page under News)", counted]
 
     lines += ["", _health(digest.polls)]
     polls = digest.polls
@@ -225,10 +244,43 @@ def format_digest(digest: Digest) -> str:
             f"Only {polls.runs} checks ran where about {polls.expected} were due (one every 5 minutes): "
             "the scheduler or a worker may have stopped."
         )
+    if digest.news_polls is not None:
+        lines.append(_news_health(digest.news_polls))
     if polls.failed_tasks:
         failed = ", ".join(f"{_escape(task)} ({count})" for task, count in sorted(polls.failed_tasks.items()))
         lines.append(f"*Other jobs that failed:* {failed}")
     return "\n".join(lines)
+
+
+def _news_line(item: DigestNews, *, with_delivery: bool) -> str:
+    tickers = ", ".join(f"*{_escape(ticker)}*" for ticker in item.tickers) or "—"
+    headline = _escape(item.headline)
+    parts = [tickers, f"<{item.url}|{headline}>" if item.url else headline]
+    if item.event:
+        parts.append(_escape(item.event))
+    if with_delivery:
+        parts.append(_delivery(item))
+    return "• " + " · ".join(parts)
+
+
+def _news_count(count: DigestNewsCount) -> str:
+    return f"{_escape(count.ticker)}: {count.count} {'story' if count.count == 1 else 'stories'}"
+
+
+def _news_health(polls: DigestPolls) -> str:
+    """The news poll, in the same words as the SEC line."""
+    if polls.runs == 0:
+        return "SentinelStream did not check for news in this window."
+    if polls.succeeded == polls.runs:
+        outcome = "all worked" if polls.runs > 1 else "it worked"
+    else:
+        others = ", ".join(f"{count} {status}" for status, count in sorted(polls.other_statuses.items()))
+        outcome = f"{polls.succeeded} worked ({others})"
+    times = "once" if polls.runs == 1 else f"{polls.runs} times"
+    line = f"SentinelStream checked for news {times}, {outcome}."
+    if polls.looks_stopped:
+        line += f" About {polls.expected} checks were due, so news polling may have stopped."
+    return line
 
 
 def _count(count: DigestCount) -> str:

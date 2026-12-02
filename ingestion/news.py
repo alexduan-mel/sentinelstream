@@ -191,8 +191,11 @@ def link_article(article: Article, company: Company) -> Link | None:
     cashtag = re.compile(rf"\${re.escape(company.symbol)}(?![A-Za-z])", re.IGNORECASE)
     ticker = re.compile(rf"(?<![A-Za-z$]){re.escape(company.symbol)}(?![A-Za-z])")
     headline = article.headline
+    # "Exclusive: Nvidia ..." leads with Nvidia once the label is off; "Nvidia: what next" leads with it
+    # before, since the label pattern would take the name itself for a label.
+    opening = _LEADING_PUNCTUATION.sub("", headline)
     subject = _LEADING_PUNCTUATION.sub("", _LEADING_LABEL.sub("", headline, count=1))
-    if names is not None and names.match(subject):
+    if names is not None and (names.match(opening) or names.match(subject)):
         return Link(company.symbol, 1.00, "headline_start")
     if cashtag.search(article.text):
         return Link(company.symbol, 1.00, "cashtag")

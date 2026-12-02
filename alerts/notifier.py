@@ -107,6 +107,28 @@ class DigestPolls:
 
 
 @dataclass(frozen=True)
+class DigestNews:
+    """One news story in a digest section (ADR 0032)."""
+
+    story_id: int
+    tickers: tuple[str, ...]
+    headline: str
+    url: str | None
+    event: str  # the kind of event, in plain words
+    published_at: datetime
+    # Slack delivery, for a story judged high: pending, delivered or skipped (None: never queued).
+    delivery: str | None = None
+    delivered_at: datetime | None = None
+    delivery_detail: str | None = None
+
+
+@dataclass(frozen=True)
+class DigestNewsCount:
+    ticker: str
+    count: int
+
+
+@dataclass(frozen=True)
 class Digest:
     digest_date: date  # the New York date it is for
     window_start: datetime
@@ -116,10 +138,20 @@ class Digest:
     worth_a_look: tuple[DigestItem, ...]  # 8-K items 7.01 and 8.01 that were not pushed
     counts: tuple[DigestCount, ...]  # everything else new, by ticker and form
     polls: DigestPolls
+    # News (ADR 0032): stories judged high, stories judged medium, and a count of the other stories
+    # about each company. Backfilled news is never in a digest.
+    news_high: tuple[DigestNews, ...] = ()
+    news_worth: tuple[DigestNews, ...] = ()
+    news_counts: tuple[DigestNewsCount, ...] = ()
+    news_polls: DigestPolls | None = None
+
+    @property
+    def no_filings(self) -> bool:
+        return not (self.high or self.worth_a_look or self.counts)
 
     @property
     def quiet(self) -> bool:
-        return not (self.high or self.worth_a_look or self.counts)
+        return self.no_filings and not (self.news_high or self.news_worth or self.news_counts)
 
 
 class Notifier(Protocol):

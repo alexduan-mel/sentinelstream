@@ -164,7 +164,7 @@ def test_the_digest_lists_high_then_worth_a_look_then_counts_then_polls(connect_
     text = format_digest(digest)
     assert text.startswith(
         "*SentinelStream daily digest · Tue, Dec 8*\n"
-        "_Filings by watchlist companies first seen since 17:30 ET Mon, Dec 7_"
+        "_Filings and news about watchlist companies first seen since 17:30 ET Mon, Dec 7_"
     )
     assert text.index("*Important*") < text.index("*Worth a look") < text.index("*Other new filings*")
     assert "alert sent 16:31 ET" in text
@@ -202,8 +202,9 @@ def test_a_quiet_day_is_still_sent(connect_app_db) -> None:
     send_daily_digest(_run(conn), conn, notifier=notifier, now=NOW)
 
     text = format_digest(notifier.digests[0])
-    assert "No new filings by watchlist companies since 17:30 ET Mon, Dec 7." in text
+    assert "No new filings or news about watchlist companies since 17:30 ET Mon, Dec 7." in text
     assert "*Health:* SentinelStream did not check SEC for new filings in this window." in text
+    assert "SentinelStream did not check for news in this window." in text
     assert "Only 0 checks ran where about 288 were due" in text
 
 
@@ -278,7 +279,7 @@ def test_forms_say_what_they_are_when_known() -> None:
 def test_health_line_on_a_day_where_every_check_worked() -> None:
     digest = Digest(DAY, NOW - timedelta(days=1), NOW, False, (), (), (), DigestPolls(288, 288, 288, NOW))
     text = format_digest(digest)
-    assert "No new filings by watchlist companies since 17:30 ET Mon, Dec 7." in text
+    assert "No new filings or news about watchlist companies since 17:30 ET Mon, Dec 7." in text
     assert text.endswith(
         "*Health:* SentinelStream checked SEC for new filings 288 times, all worked; last good check 17:30 ET."
     )
@@ -315,3 +316,77 @@ def test_slack_posts_the_digest_text() -> None:
     )
     notifier.send_digest(digest)
     assert posted == [{"text": format_digest(digest), "unfurl_links": False, "unfurl_media": False}]
+
+
+# --- news (ADR 0032) -------------------------------------------------------------------------------
+
+
+def test_news_sections_say_what_was_important_and_whether_it_was_sent(connect_app_db, notifier) -> None:
+    from alerts.news_importance import MODEL, Answer, Judgement
+    from ingestion.news import ingest_news
+    from tests.test_news import NBIS_NEWS, FakeFinnhub, _item, _watch
+    from tests.test_news import NOW as NEWS_NOW
+    from tests.test_news import _run as news_run
+
+    def judge(prompt: str) -> Answer:
+        importance = "high" if "Jumps" in prompt else "medium" if "launches" in prompt else "low"
+        evidence = {"high": "Multiyear GPU Deal", "medium": "launches", "low": "Nebius"}[importance]
+        return Answer(
+            judgement=Judgement(
+                about_company=True,
+                event_type="major_contract_or_partnership" if importance == "high" else "other",
+                importance=importance,
+                reason="What happened.",
+                evidence=evidence,
+            ),
+            model=MODEL,
+        )
+
+    conn = connect_app_db()
+    _watch(conn, "NBIS")
+    fake = FakeFinnhub({"NBIS": NBIS_NEWS[:2]})
+    ingest_news(news_run(conn), conn, finnhub=fake.client(), now=NEWS_NOW, make_scorer=lambda: judge)
+    fake.news["NBIS"] = [
+        *NBIS_NEWS,
+        _item(105, "Nebius launches a new region in Finland", "2026-12-01T16:00:00+00:00"),
+        _item(106, "Nebius: three questions for 2027", "2026-12-01T17:00:00+00:00"),
+    ]
+    ingest_news(news_run(conn), conn, finnhub=fake.client(), now=NEWS_NOW, make_scorer=lambda: judge)
+    digest_notifier = RecordingNotifier()
+
+    send_daily_digest(_run(conn), conn, notifier=digest_notifier, now=datetime.now(UTC))
+
+    [digest] = digest_notifier.digests
+    jumps = "Nebius Jumps 8% on Multiyear GPU Deal and Expanded Partner Network"
+    # Published 15:57 UTC and judged by the 22:00 run: too old to push, and the digest says why.
+    assert [(n.headline, n.event, n.delivery, n.delivery_detail) for n in digest.news_high] == [
+        (jumps, "Major contract or partnership", "skipped", "published more than 6 hours before it was judged")
+    ]
+    assert [n.headline for n in digest.news_worth] == ["Nebius launches a new region in Finland"]
+    # The low story about Nebius is counted; Vestis names no company and history is never in a digest.
+    assert [(c.ticker, c.count) for c in digest.news_counts] == [("NBIS", 1)]
+    text = format_digest(digest)
+    assert "*Important news* (judged High; each says whether its alert was sent)" in text
+    assert (
+        f"• *NBIS* · <https://finnhub.io/api/news?id=103|{jumps}> · Major contract or partnership · "
+        "alert not sent: published more than 6 hours before it was judged"
+    ) in text
+    assert "*News worth a look* (judged Medium, not sent as alerts)" in text
+    assert "NBIS: 1 story" in text
+    assert "No new filings by watchlist companies since" in text  # news, but no filings
+    # The news runs here were called directly, so no finished poll run is recorded.
+    assert "SentinelStream did not check for news in this window." in text
+
+
+def test_the_news_poll_has_its_own_health_line() -> None:
+    def digest(news_polls: DigestPolls) -> str:
+        polls = DigestPolls(288, 288, 288, NOW)
+        return format_digest(Digest(DAY, NOW - timedelta(days=1), NOW, False, (), (), (), polls, news_polls=news_polls))
+
+    healthy = digest(DigestPolls(288, 288, 288, NOW))
+    assert healthy.endswith("last good check 17:30 ET.\nSentinelStream checked for news 288 times, all worked.")
+    stopped = digest(DigestPolls(12, 10, 288, NOW, other_statuses={"failed": 2}))
+    assert stopped.endswith(
+        "SentinelStream checked for news 12 times, 10 worked (2 failed). "
+        "About 288 checks were due, so news polling may have stopped."
+    )
