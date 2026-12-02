@@ -17,7 +17,7 @@ M5 moves SS from SEC filings alone to events from several sources on one time mo
 - [x] Rules-based sentiment v1 (carried over from the prototype) as a versioned derived layer that can be recomputed from the raw payloads
 - [ ] A large-cap base-rate scope beside `market` and `sic2`, cut by traded value from market bars measured before each event, so an alert on a large company shows a large-cap base rate
 - [ ] A one-time backfill of a year of Finnhub company news for the watchlist into `events`, timed by Finnhub's publish time and marked as backfilled, and never sent to Slack or the digest; onboarding does the same for each ticker added later
-- [ ] A check that market-wide bars are stored every trading day, so history grows past the price plan's two-year window
+- [x] A check that market-wide bars are stored every trading day, so history grows past the price plan's two-year window
 
 Not in M5: news base rates (they need a year of news for many companies, too heavy for now), cross-sectional scoring or portfolio backtests, paid consensus estimates, point-in-time index membership, and FinBERT (it stays in the prototype). Next after M5 is **M6, Ask about this page** (11 – 17 Jan 2027, see `docs/PRD.md`). AWS stage 2 stays optional and unscheduled.
 
