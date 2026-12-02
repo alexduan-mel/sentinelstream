@@ -38,6 +38,7 @@ from typing import Any
 
 from psycopg2.extensions import connection as Connection
 
+from alerts.news_importance import Scorer, claude_scorer, score_news
 from ingestion.events import NEWS, NEWS_SOURCE
 from ingestion.finnhub_client import FinnhubClient, FinnhubError
 from ingestion.market_calendar import NEW_YORK
@@ -445,6 +446,8 @@ def ingest_news(
     finnhub: FinnhubClient | None = None,
     now: datetime | None = None,
     clock: Callable[[], float] = time.monotonic,
+    make_scorer: Callable[[], Scorer] = claude_scorer,
+    daily_limit: int | None = None,
 ) -> RunResult:
     symbols = _watch_symbols(conn, run.tickers)
     meta: dict[str, Any] = {"errors": [], "tickers": {}}
@@ -499,6 +502,22 @@ def ingest_news(
     finally:
         if finnhub is None:
             client.close()
+
+    # Judge the new stories about each company with what is left of the budget (ADR 0032, step 2).
+    scoring = score_news(
+        conn,
+        now=now or datetime.now(UTC),
+        time_left=lambda: TIME_BUDGET - (clock() - started),
+        make_scorer=make_scorer,
+        daily_limit=daily_limit,
+        task_run_id=run.id,
+    )
+    meta["scoring"] = scoring.as_meta()
+    if scoring.config_error:
+        # The news is stored and judged by rules, but someone should fix the setting.
+        attempted += 1
+        failed += 1
+        meta["errors"].append(scoring.config_error)
 
     if failed == 0:
         status = "succeeded"

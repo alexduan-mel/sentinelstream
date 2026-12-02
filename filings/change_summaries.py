@@ -89,7 +89,7 @@ bad, cheap or expensive.
 
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 # Advice about the stock, not the business: "Amazon sells more ads" is fine, "sell the stock" is not.
-_TRADING = re.compile(
+TRADING_ADVICE = re.compile(
     r"\b(?:buy|sell|hold|own)(?:ing)?\s+(?:the\s+|its\s+)?(?:stock|shares?)\b|\brecommend\w*|"
     r"\b(?:bullish|bearish|undervalued|overvalued|outperform\w*|underperform\w*)\b|\bprice target|"
     r"\bgood investment",
@@ -130,7 +130,7 @@ def check_point(point: Point, changes: dict[int, ChangeText]) -> str | None:
     missing = sorted(_numbers(text) - _numbers(cited))
     if missing:
         return f"numbers not in the cited paragraphs: {missing}"
-    if _TRADING.search(text):
+    if TRADING_ADVICE.search(text):
         return "trading language"
     return None
 
