@@ -113,6 +113,8 @@ def test_links_follow_where_the_company_is_named() -> None:
         "AMZN": (1.00, "headline_start")
     }
     assert _links("Exclusive: Nvidia plays nice with Washington") == {"NVDA": (1.00, "headline_start")}
+    # A company name followed by a colon is the subject, not a label to strip.
+    assert _links("Nvidia: three questions for 2027") == {"NVDA": (1.00, "headline_start")}
     assert _links("“AWS Expands AI Push With New Customer Service Tools”") == {"AMZN": (1.00, "headline_start")}
     assert _links("Chip stocks rally; $NVDA leads") == {"NVDA": (1.00, "cashtag")}
     assert _links("Stock Market Today: Dow Up As Amazon Unveils Open AI Model") == {"AMZN": (0.70, "headline")}

@@ -26,10 +26,13 @@ from psycopg2.extensions import connection as Connection
 from psycopg2.extras import Json
 
 from alerts import slack
+from alerts.news_importance import EVENT_LABELS
 from alerts.notifier import (
     Digest,
     DigestCount,
     DigestItem,
+    DigestNews,
+    DigestNewsCount,
     DigestPolls,
     Notifier,
     NotifierConfigError,
@@ -37,7 +40,7 @@ from alerts.notifier import (
 )
 from filings.edgar import sec_index_url
 from filings.form_8k import item_title
-from ingestion.events import SEC_SOURCE
+from ingestion.events import NEWS_SOURCE, SEC_SOURCE
 from ingestion.market_calendar import NEW_YORK
 from orchestration.task_runs import RunResult, TaskRun
 
@@ -48,6 +51,7 @@ SEND_AT = time(17, 30)
 LATE_AFTER = timedelta(minutes=30)
 FIRST_WINDOW = timedelta(hours=24)
 POLL_TASK = "ingest_sec_filings"
+NEWS_POLL_TASK = "ingest_news"
 POLL_EVERY = timedelta(minutes=5)
 WORTH_A_LOOK = frozenset({"7.01", "8.01"})
 FORMS_8K = frozenset({"8-K", "8-K/A"})
@@ -103,7 +107,41 @@ def _items(conn: Connection, start: datetime, end: datetime) -> list[tuple[Any, 
         return cursor.fetchall()
 
 
-def _polls(conn: Connection, start: datetime, end: datetime) -> DigestPolls:
+def _news(conn: Connection, start: datetime, end: datetime) -> list[tuple[Any, ...]]:
+    """One row per news story with a live event first seen in the window, with its most important
+    score and its Slack delivery (ADR 0032). Backfilled news is never here."""
+    with conn.cursor() as cursor:
+        cursor.execute(
+            """
+            WITH new AS (
+                SELECT e.payload_ref::bigint AS story_id, array_agg(DISTINCT e.ticker ORDER BY e.ticker) AS tickers,
+                       max(e.link_confidence) AS best_link
+                FROM events e
+                WHERE e.source = %(source)s AND NOT e.is_backfill
+                  AND e.first_seen_at >= %(start)s AND e.first_seen_at < %(end)s
+                GROUP BY e.payload_ref
+            )
+            SELECT s.id, new.tickers, new.best_link, first_item.headline, first_item.url, s.first_published_at,
+                   score.importance, score.event_type, d.status, d.delivered_at, COALESCE(d.skip_reason, d.last_error)
+            FROM new
+            JOIN news_stories s ON s.id = new.story_id
+            CROSS JOIN LATERAL (
+                SELECT headline, url FROM news_items WHERE story_id = s.id ORDER BY published_at, id LIMIT 1
+            ) first_item
+            LEFT JOIN LATERAL (
+                SELECT importance, event_type FROM news_scores WHERE story_id = s.id
+                ORDER BY CASE importance WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, scored_at DESC
+                LIMIT 1
+            ) score ON TRUE
+            LEFT JOIN news_deliveries d ON d.story_id = s.id AND d.channel = 'slack'
+            ORDER BY s.first_published_at, s.id
+            """,
+            {"source": NEWS_SOURCE, "start": start, "end": end},
+        )
+        return cursor.fetchall()
+
+
+def _polls(conn: Connection, start: datetime, end: datetime, task: str = POLL_TASK) -> DigestPolls:
     with conn.cursor() as cursor:
         cursor.execute(
             """
@@ -112,16 +150,16 @@ def _polls(conn: Connection, start: datetime, end: datetime) -> DigestPolls:
             WHERE task_id = %s AND created_at >= %s AND created_at < %s AND status NOT IN ('pending', 'running')
             GROUP BY status
             """,
-            (POLL_TASK, start, end),
+            (task, start, end),
         )
         by_status = {status: (count, last) for status, count, last in cursor.fetchall()}
         cursor.execute(
             """
             SELECT task_id, count(*) FROM task_runs
-            WHERE status = 'failed' AND task_id NOT IN (%s, %s) AND created_at >= %s AND created_at < %s
+            WHERE status = 'failed' AND task_id NOT IN (%s, %s, %s) AND created_at >= %s AND created_at < %s
             GROUP BY task_id
             """,
-            (POLL_TASK, TASK_ID, start, end),
+            (POLL_TASK, NEWS_POLL_TASK, TASK_ID, start, end),
         )
         failed_tasks = dict(cursor.fetchall())
     succeeded, last = by_status.pop("succeeded", (0, None))
@@ -163,6 +201,43 @@ def build_digest(conn: Connection, day: date, start: datetime, end: datetime) ->
         else:
             for ticker in tickers:
                 counts[(ticker, form_type)] = counts.get((ticker, form_type), 0) + 1
+    news_high: list[DigestNews] = []
+    news_worth: list[DigestNews] = []
+    news_counts: dict[str, int] = {}
+    for (
+        story_id,
+        tickers,
+        best_link,
+        headline,
+        url,
+        published_at,
+        importance,
+        event_type,
+        status,
+        delivered_at,
+        detail,
+    ) in _news(conn, start, end):
+        event = EVENT_LABELS.get(event_type, event_type) if event_type else ""
+        if importance == "high":
+            news_high.append(
+                DigestNews(
+                    story_id,
+                    tuple(tickers),
+                    headline,
+                    url,
+                    event,
+                    published_at,
+                    delivery=status,
+                    delivered_at=delivered_at,
+                    delivery_detail=detail,
+                )
+            )
+        elif importance == "medium":
+            news_worth.append(DigestNews(story_id, tuple(tickers), headline, url, event, published_at))
+        elif best_link >= 1:
+            # Counted only when it is about a company: stories that just mention one are noise here.
+            for ticker in tickers:
+                news_counts[ticker] = news_counts.get(ticker, 0) + 1
     return Digest(
         digest_date=day,
         window_start=start,
@@ -175,6 +250,12 @@ def build_digest(conn: Connection, day: date, start: datetime, end: datetime) ->
             for (ticker, form), n in sorted(counts.items(), key=lambda kv: (kv[0][0], -kv[1], kv[0][1]))
         ),
         polls=_polls(conn, start, end),
+        news_high=tuple(news_high),
+        news_worth=tuple(news_worth),
+        news_counts=tuple(
+            DigestNewsCount(t, n) for t, n in sorted(news_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ),
+        news_polls=_polls(conn, start, end, NEWS_POLL_TASK),
     )
 
 
@@ -185,6 +266,9 @@ def _record(digest: Digest) -> dict[str, Any]:
         "high": [item.accession_no for item in digest.high],
         "worth_a_look": [item.accession_no for item in digest.worth_a_look],
         "counts": [[c.ticker, c.form_type, c.count] for c in digest.counts],
+        "news_high": [item.story_id for item in digest.news_high],
+        "news_worth": [item.story_id for item in digest.news_worth],
+        "news_counts": [[c.ticker, c.count] for c in digest.news_counts],
         "polls": {"runs": digest.polls.runs, "succeeded": digest.polls.succeeded, "expected": digest.polls.expected},
     }
 
@@ -224,6 +308,9 @@ def send_daily_digest(
         "high": len(digest.high),
         "worth_a_look": len(digest.worth_a_look),
         "counted": sum(c.count for c in digest.counts),
+        "news_high": len(digest.news_high),
+        "news_worth": len(digest.news_worth),
+        "news_counted": sum(c.count for c in digest.news_counts),
         "late": digest.late,
     }
     error: str | None = None
