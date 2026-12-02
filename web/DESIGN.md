@@ -94,6 +94,16 @@ Data: `filings` plus the M1 materiality and notification records.
 - The filters live in the address (`/?ticker=NVDA&materiality=all&page=2`; High, the default, is left out, and older links with `materiality=high` still work), and a filter change replaces it rather than adding a history step, so Back and bookmarks return to the same filtered list. No model-written summaries in M1.
 - **Freshness, on the title row's right:** the poll line ("Polls every 5 min · last ran 2m ago · next in 3m", re-read every minute), "Updated 4m ago" for the list shown, and a **Refresh** button. A list once loaded is kept in memory for the session, so returning to it (from an alert, or from another tab) shows it at once, as it was. It changes only on Refresh. Each minute a quiet check asks whether newer filings match the filters; if so, an info line says "3 new filings since this list was loaded" with **Show** (back to page 1, reloaded). The table never reorders on its own while it is being read.
 
+### News view (`/?view=news`, M5)
+
+Watchlist news from Finnhub (ADR 0032), on the Alerts page. A **Filings | News** Segmented starts the filter row in both views; switching keeps the company chips and drops the other view's filters. An open filing always shows the filings view.
+
+- Title row, freshness and chips as for filings; the poll line is the news poll's ("Polls every 5 min · …", or "News polling is off").
+- A Segmented: **About the company** (default: the company leads the headline or is named as $TICKER) or **All mentions**, kept in the address (`scope=all`; the default is left out).
+- One table, newest first by publication, with the same day headings: Published (clock time; a muted "History" line for stories loaded with a company's first news) · Company (one line per linked company; "· Mentions" or "· In summary" muted when it isn't the subject, with the reason on hover) · Headline (a link to the article in a new tab, over a muted line of its summary) · Outlet ("Yahoo", "Benzinga + Yahoo", "Yahoo + 2 more").
+- Rows don't open a detail: the headline is the link. On a phone: "NBIS · Yahoo", the headline, then the clock time.
+- Empty: "No news yet", or "No news matches these filters". Importance and Slack status join in later M5 steps.
+
 ### Alert detail (`/alerts/:accession`, reading pane)
 
 Opening a filing slides its detail in from the right while the list narrows to a 220px column beside it, on the same page: the list is never reloaded or scrolled away. The address becomes `/alerts/<accession>` with the list's filters kept (`?materiality=high`), so a link from Slack, the Journal or a bookmark opens the same view. The Alerts tab stays selected.

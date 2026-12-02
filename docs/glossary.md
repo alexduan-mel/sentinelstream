@@ -247,11 +247,25 @@ What happened with Slack for a high alert: **Pushed** shows when Slack received 
 **See also:** Alert; Acceptance to Slack
 
 ### News and History
-A filing is **news** when the 5-minute check found it shortly after it was published. It is **history** when it was loaded later, for example when a ticker was first added. History is never sent to Slack.
+A filing or news story is **news** when the 5-minute check found it shortly after it was published. It is **history** when it was loaded later, for example when a ticker was first added. History is never sent to Slack.
 
 **Example:** adding MSFT to the watchlist loads its last two years of filings as history; its next 8-K is news.
 
 **See also:** Backfill; Poller
+
+### News story
+An article about a watchlist company, from Finnhub, shown in the News view of the Alerts page. Copies of one article carried by several outlets are grouped into one story, so it appears once with each outlet named. Different articles about the same event stay separate stories.
+
+**Example:** Nebius's release carried by Yahoo and Benzinga is one story; "Nebius Jumps 8% on GPU Deal" is another.
+
+**See also:** About and Mentions; News and History
+
+### About and Mentions
+How surely a news story is about a watchlist company, from where its name appears. **About**: the headline starts with the company's name, or the story names its ticker as $TICKER. **Mentions**: the headline names it, but something else is the subject. **In summary**: only the summary names it. The News view shows stories the company is about, unless you choose All mentions.
+
+**Example:** "Amazon.com, Inc. Announces Proposed Offering…" is about AMZN; "Stock Market Today: Dow Up As Amazon Unveils Open AI Model" mentions it.
+
+**See also:** News story
 
 ### Detection delay
 How long after EDGAR's acceptance time SentinelStream first saw a filing. Usually a few minutes, because EDGAR is checked every 5 minutes.

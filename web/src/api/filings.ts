@@ -81,10 +81,15 @@ export function itemLabel(item: FilingItem): string {
 
 export const SEC_POLL_TASK = "ingest_sec_filings";
 
-/** "Polls every 5 min · last ran 2m ago · next in 3m", from the SEC poller's task definition. */
-export function pollLine(task: TaskDefinition | undefined, now: Date = new Date()): string | null {
+/** "Polls every 5 min · last ran 2m ago · next in 3m", from a poller's task definition (the SEC poll's
+ *  for filings, the news poll's for news). */
+export function pollLine(
+  task: TaskDefinition | undefined,
+  now: Date = new Date(),
+  off = "SEC polling is off"
+): string | null {
   if (!task) return null;
-  if (task.trigger_mode !== "automatic" || !task.enabled) return "SEC polling is off";
+  if (task.trigger_mode !== "automatic" || !task.enabled) return off;
   const parts = [`Polls ${task.schedule_label.toLowerCase()}`];
   const last = task.last_run;
   if (last) {
