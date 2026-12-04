@@ -82,24 +82,39 @@ Data: `task_definitions`, `task_runs`.
 Everything that happened to the watchlist companies, one source per tab. An **alert** is the High subset that is pushed to Slack; the page shows more than that, so it is called Events, after the `events` index it reads (ADR 0029). The tab in the top bar is **Events**.
 
 ```
-Events                          Polls every 5 min · last ran 2m ago · next in 3m   Updated 1m ago   ⟳ Refresh
+Events                          Polls every 5 min · last ran 1m ago · next in 4m   Updated 1m ago   ⟳ Refresh
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
- Filings · 2 High today    News · 22 High today                                       Slack news alerts ◉
- ━━━━━━━━━━━━━━━━━━━━━━
- [ All companies       ▾ ]   Materiality  High | Low | All     Form type ▾     Date range ▾
+ News · 22 High today    Filings · 1 High today                                       Slack news alerts ◉
+ ━━━━━━━━━━━━━━━━━━━━
+ [ All companies       ▾ ]   Importance  High | All     Scope  About the company | All mentions
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
- Accepted · Ticker · Form · Description · Materiality · Slack · …            (the selected tab's table)
+ Published · Company · Headline · Outlet · Importance                        (the selected tab's table)
 ```
 
-The Slack switch shows only on the News tab. From top to bottom:
+From top to bottom:
 
-- **Title row:** "Events" with no count; the counts are on the tabs, and the total is in "1–50 of 4,665" under the table. On the right, freshness for the selected tab: its poll line, "Updated 4m ago" for the list shown, and a **Refresh** button (see the Filings and News tabs).
-- **Tabs:** Ant Design `Tabs` with the 2px accent underline used by the top bar, directly under the title row, so which source is shown is the first thing read. **Filings** (default) and **News**, kept in the address (`?view=news`; Filings, the default, is left out). Each tab adds "· N High today" in muted text when N > 0: filings accepted, or stories first seen, today in New York and High for a watchlist company. They are re-counted every minute from the list endpoints with today's date and High, so High news is noticed from the Filings tab and the other way round. Switching tabs keeps the companies and drops the other tab's filters.
-- **Filter row:** the company select first, then the selected tab's filters. A Segmented whose options don't name it gets a muted 12px label in front ("Materiality", "Importance", "Scope"), so neighbouring High | All and About the company | All mentions controls read as different things.
+- **Title row:** "Events" with no count; the counts are on the tabs, and the total is in "1–50 of 4,665" under the table. On the right, freshness for the selected tab: its poll line, "Updated 4m ago" for the list shown, and a **Refresh** button (see each tab).
+- **Tabs:** Ant Design `Tabs` with the 2px accent underline used by the top bar, directly under the title row, so which source is shown is the first thing read. **News** first and the default, then **Filings**, kept in the address (`?view=filings`; News, the default, is left out, and older `?view=news` links still work).
+- **Why News first:** there is news about the watchlist every day, while High filings come a few times a week and each one already reaches Slack within minutes. The page is for the daily look at what's new; the rare filing is made hard to miss by its count instead.
+- **Counts:** each tab adds "· N High today" when N > 0: stories first seen, or filings accepted, today in New York and High for a watchlist company. News's count is muted, since there is High news most days. Filings's count is amber (`semantic.warning`, the High color), since a High filing is rare and was pushed. Both are re-counted every minute from the list endpoints with today's date and High; no new API.
+- Switching tabs keeps the companies and drops the other tab's filters. An open filing always shows the Filings tab.
+- **Filter row:** the company select first, then the selected tab's filters. A Segmented whose options don't name it gets a muted 12px label in front ("Importance", "Scope", "Materiality"), so neighbouring High | All and About the company | All mentions controls read as different things.
 - **Companies:** an Ant Design `Select` in multiple mode, 240px wide, with search, placeholder "All companies", and options "NVDA · NVIDIA Corp" matched on ticker or name. Selected companies show as tags inside it, at most 3, then "+2". Several can be on; clearing it shows all companies. It scales to any watchlist size, which a row of chips does not. A ticker in the address that is no longer on the watchlist stays selected, so it can be removed. Kept in the address as today (`?ticker=NVDA&ticker=AMZN`).
 - **On a phone**, the tabs stay one row, and the company select and each filter take the full width, one per line.
 
-#### Filings tab
+#### News tab (default, M5)
+
+Watchlist news from Finnhub (ADR 0032).
+
+- **Freshness:** the poll line is the news poll's ("Polls every 5 min · last ran 1m ago · next in 4m", or "News polling is off"), re-read every minute. The list is kept in memory and changes only on Refresh, as on the Filings tab.
+- **High news by default**, like High filings on the Filings tab: an Importance Segmented, **High** (default) or **All** (`importance=all` in the address). An empty default list reads "No High news yet".
+- A Scope Segmented: **About the company** (default: the company leads the headline or is named as $TICKER) or **All mentions**, kept in the address (`scope=all`; the default is left out).
+- **Slack news alerts** switch at the right end of the tab strip, shown only on this tab and apart from the filters, since it is a setting and changes nothing in the list (step 3a): on, or off with "Off since 14:20 ET (admin); filings still go to Slack" in muted text beside it. It saves at once and takes effect before the next news message; filing alerts never read it, and turning it back on sends no backlog. On a phone it sits under the filters.
+- One table, newest first by publication, with the same day headings as the Filings tab: Published (clock time; a muted "History" line for stories loaded with a company's first news) · Company (one line per linked company; "· Mentions" or "· In summary" muted when it isn't the subject, with the reason on hover) · Headline (a link to the article in a new tab, over a muted line of its summary) · Outlet ("Yahoo", "Benzinga + Yahoo", "Yahoo + 2 more") · Importance (`High` amber, `Medium` and `Low` neutral; hovering shows the kind of event and reason, the quoted words, and "Judged by Claude Haiku" or "Judged by keyword rules (why)"; a muted dash for history, which is never judged, and for a story not judged yet).
+- Rows don't open a detail: the headline is the link. On a phone: "NBIS · Yahoo", the headline, then the clock time.
+- Empty: "No news yet", or "No news matches these filters". Slack status joins in a later M5 step.
+
+#### Filings tab (`/?view=filings`)
 
 Data: `filings` plus the M1 materiality and notification records.
 
@@ -112,20 +127,8 @@ Data: `filings` plus the M1 materiality and notification records.
 - **The list shows High filings by default**: that is what was pushed or would be. Low and All are one click away. An empty default list reads "No High filings yet".
 - High means materiality rules v0 only: 8-K items 1.01, 2.02, 4.02 and 5.02, and Form 4 open-market purchases (code P). Everything else is Low.
 - Each row ends with a **Details** link (opens Filing detail) and "SEC ↗" (opens EDGAR); clicking anywhere else on the row opens Filing detail too, unless text is being selected.
-- The filters live in the address (`/?ticker=NVDA&materiality=all&page=2`; High, the default, is left out, and older links with `materiality=high` still work), and a filter change replaces it rather than adding a history step, so Back and bookmarks return to the same filtered list.
+- The filters live in the address (`/?view=filings&ticker=NVDA&materiality=all&page=2`; High, the default, is left out, and older links with `materiality=high` still work), and a filter change replaces it rather than adding a history step, so Back and bookmarks return to the same filtered list. An older address with Filings filters (`materiality`, `form`, `from`, `to`) and no `view` opens the Filings tab, since Filings used to be the default.
 - **Freshness:** the poll line is the SEC poll's ("Polls every 5 min · last ran 2m ago · next in 3m", re-read every minute). A list once loaded is kept in memory for the session, so returning to it (from a filing, or from another tab) shows it at once, as it was. It changes only on Refresh. Each minute a quiet check asks whether newer filings match the filters; if so, an info line says "3 new filings since this list was loaded" with **Show** (back to page 1, reloaded). The table never reorders on its own while it is being read.
-
-#### News tab (`/?view=news`, M5)
-
-Watchlist news from Finnhub (ADR 0032). An open filing always shows the Filings tab.
-
-- Freshness as for filings; the poll line is the news poll's ("Polls every 5 min · …", or "News polling is off").
-- **High news by default**, like High filings: an Importance Segmented, **High** (default) or **All** (`importance=all` in the address). An empty default list reads "No High news yet".
-- A Scope Segmented: **About the company** (default: the company leads the headline or is named as $TICKER) or **All mentions**, kept in the address (`scope=all`; the default is left out).
-- **Slack news alerts** switch at the right end of the tab strip, apart from the filters, since it is a setting and changes nothing in the list (step 3a): on, or off with "Off since 14:20 ET (admin); filings still go to Slack" in muted text beside it. It saves at once and takes effect before the next news message; filing alerts never read it, and turning it back on sends no backlog. On a phone it sits under the filters.
-- One table, newest first by publication, with the same day headings: Published (clock time; a muted "History" line for stories loaded with a company's first news) · Company (one line per linked company; "· Mentions" or "· In summary" muted when it isn't the subject, with the reason on hover) · Headline (a link to the article in a new tab, over a muted line of its summary) · Outlet ("Yahoo", "Benzinga + Yahoo", "Yahoo + 2 more") · Importance (`High` amber, `Medium` and `Low` neutral; hovering shows the kind of event and reason, the quoted words, and "Judged by Claude Haiku" or "Judged by keyword rules (why)"; a muted dash for history, which is never judged, and for a story not judged yet).
-- Rows don't open a detail: the headline is the link. On a phone: "NBIS · Yahoo", the headline, then the clock time.
-- Empty: "No news yet", or "No news matches these filters". Slack status joins in a later M5 step.
 
 ### Filing detail (`/filings/:accession`, reading pane)
 

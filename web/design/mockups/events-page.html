@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   Layout mockup for the Events page (web/DESIGN.md, "Events").
-  Static HTML, not app code: rows are placeholders. Open with ?tab=news for the News tab.
+  Static HTML, not app code: rows are placeholders. Opens on the News tab (the default); add ?tab=filings for the Filings tab.
   Rendered to events-filings.png and events-news.png at 1440 px.
 -->
 <html lang="en">
@@ -46,6 +46,7 @@
   .tab.on { color: var(--text); border-bottom-color: var(--info); }
   .tab .count { color: var(--muted); font-weight: 400; }
   .tab.on .count { color: var(--text-2); }
+  .tab .count.amber, .tab.on .count.amber { color: var(--warning); }
   .tabs .setting { margin-left: auto; padding: 8px 0; display: flex; align-items: center; gap: 8px; color: var(--text-2); }
   .switch { width: 28px; height: 16px; border-radius: 8px; background: var(--info); position: relative; }
   .switch::after { content: ""; position: absolute; right: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
@@ -104,8 +105,8 @@
   </div>
 
   <div class="tabs" id="tabs">
-    <div class="tab filings-on">Filings <span class="count">· 2 High today</span></div>
     <div class="tab news-on">News <span class="count">· 22 High today</span></div>
+    <div class="tab filings-on">Filings <span class="count amber">· 1 High today</span></div>
     <div class="setting news" id="slack-switch"><div class="switch"></div>Slack news alerts</div>
   </div>
 
@@ -127,9 +128,10 @@
     <tbody>
       <tr class="day"><td colspan="6">Today · Thu, Dec 3</td></tr>
       <tr><td>16:10 ET <span class="muted">6h ago</span></td><td>TICK-A</td><td>8-K</td><td>Item 2.02 · Results of operations and financial condition<div class="sub">Item 9.01 · Financial statements and exhibits</div></td><td><span class="high">High</span> <span class="sec">Pushed 16:14 ET</span></td><td><span class="link">Details</span> · <span class="link">SEC ↗</span></td></tr>
-      <tr><td>09:02 ET <span class="muted">13h ago</span></td><td>TICK-B</td><td>4</td><td>Open-market purchase 1,000 sh<div class="sub">Reporting owner · Director</div></td><td><span class="high">High</span> <span class="sec">Pushed 09:06 ET</span></td><td><span class="link">Details</span> · <span class="link">SEC ↗</span></td></tr>
       <tr class="day"><td colspan="6">Yesterday · Wed, Dec 2</td></tr>
       <tr><td>17:31 ET</td><td>TICK-C</td><td>8-K</td><td>Item 5.02 · Departure of directors or certain officers; election of directors</td><td><span class="high">High</span> <span class="sec">Pushed 17:35 ET</span></td><td><span class="link">Details</span> · <span class="link">SEC ↗</span></td></tr>
+      <tr class="day"><td colspan="6">Mon, Nov 30</td></tr>
+      <tr><td>09:02 ET</td><td>TICK-B</td><td>4</td><td>Open-market purchase 1,000 sh<div class="sub">Reporting owner · Director</div></td><td><span class="high">High</span> <span class="sec">Pushed 09:06 ET</span></td><td><span class="link">Details</span> · <span class="link">SEC ↗</span></td></tr>
       <tr><td>08:15 ET</td><td>TICK-A</td><td>8-K</td><td>Item 1.01 · Entry into a material definitive agreement</td><td><span class="high">High</span> <span class="sec">Pushed 08:19 ET</span></td><td><span class="link">Details</span> · <span class="link">SEC ↗</span></td></tr>
     </tbody>
   </table>
@@ -151,12 +153,12 @@
 <div class="legend" id="legend"></div>
 
 <script>
-  const news = new URLSearchParams(location.search).get("tab") === "news";
+  const news = new URLSearchParams(location.search).get("tab") !== "filings";
   if (news) document.body.classList.add("is-news");
   document.querySelector(news ? ".news-on" : ".filings-on").classList.add("on");
   const items = [
     ["nav-events", "Alerts renamed Events"],
-    ["tabs", "Filings | News as page tabs with today's High counts"],
+    ["tabs", "News | Filings as page tabs; News is the default; the Filings count is amber"],
     ["companies", "Company select replaces the chips"],
     [news ? "seg1n" : "seg1", "Filters get muted labels"],
   ];
