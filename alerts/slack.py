@@ -25,6 +25,7 @@ from alerts.notifier import (
     DigestItem,
     DigestNews,
     DigestNewsCount,
+    DigestNewsDelay,
     DigestPolls,
     NewsAlert,
     NotifierConfigError,
@@ -246,6 +247,8 @@ def format_digest(digest: Digest) -> str:
         )
     if digest.news_polls is not None:
         lines.append(_news_health(digest.news_polls))
+    if digest.news_delay is not None and (delay := _news_delay(digest.news_delay)):
+        lines.append(delay)
     if polls.failed_tasks:
         failed = ", ".join(f"{_escape(task)} ({count})" for task, count in sorted(polls.failed_tasks.items()))
         lines.append(f"*Other jobs that failed:* {failed}")
@@ -281,6 +284,31 @@ def _news_health(polls: DigestPolls) -> str:
     if polls.looks_stopped:
         line += f" About {polls.expected} checks were due, so news polling may have stopped."
     return line
+
+
+def _minutes(value: float) -> str:
+    if value < 1:
+        return "under a minute"
+    whole = round(value)
+    return "1 minute" if whole == 1 else f"{whole} minutes"
+
+
+def _news_delay(delay: DigestNewsDelay) -> str:
+    """How late news was: Finnhub's part, then ours (ADR 0032). Empty when nothing was measured."""
+    parts = []
+    if delay.finnhub_median_minutes is not None:
+        articles = "article" if delay.finnhub_articles == 1 else "articles"
+        parts.append(
+            f"News reached Finnhub a median of {_minutes(delay.finnhub_median_minutes)} after it was published "
+            f"({delay.finnhub_articles} {articles})."
+        )
+    if delay.our_median_minutes is not None:
+        alerts = "news alert" if delay.alerts_sent == 1 else "news alerts"
+        parts.append(
+            f"SentinelStream sent {delay.alerts_sent} {alerts} a median of {_minutes(delay.our_median_minutes)} "
+            "after first seeing the story."
+        )
+    return " ".join(parts)
 
 
 def _count(count: DigestCount) -> str:

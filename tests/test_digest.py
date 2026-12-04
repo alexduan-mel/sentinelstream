@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 import httpx
 
 from alerts.digest import digest_date_for, send_daily_digest
-from alerts.notifier import Digest, DigestItem, DigestPolls, NotifierError
+from alerts.notifier import Digest, DigestItem, DigestNewsDelay, DigestPolls, NotifierError
 from alerts.slack import DIGEST_LINES, SlackNotifier, form_label, form_with_meaning, format_digest
 from ingestion.events import record_sec_events
 from ingestion.http import Pacer
@@ -390,3 +390,72 @@ def test_the_news_poll_has_its_own_health_line() -> None:
         "SentinelStream checked for news 12 times, 10 worked (2 failed). "
         "About 288 checks were due, so news polling may have stopped."
     )
+
+
+def _news_item(
+    cursor, n: int, *, published: datetime, seen: datetime, precision: str = "second", backfill=False
+) -> int:
+    cursor.execute(
+        "INSERT INTO news_stories (simhash, headline, first_published_at, first_seen_at, known_at, is_backfill) "
+        "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+        (n, f"Story {n}", published, seen, published, backfill),
+    )
+    story_id = cursor.fetchone()[0]
+    cursor.execute(
+        "INSERT INTO news_items (provider, provider_id, story_id, requested_symbols, headline, published_at, "
+        "time_precision, first_seen_at, known_at, simhash, is_backfill) "
+        "VALUES ('finnhub', %s, %s, ARRAY['NVDA'], %s, %s, %s, %s, %s, %s, %s)",
+        (str(n), story_id, f"Story {n}", published, precision, seen, published, n, backfill),
+    )
+    return story_id
+
+
+def test_the_digest_measures_finnhubs_delay_and_ours_apart(connect_app_db, notifier) -> None:
+    """Only our part is held to the 15-minute target; Finnhub's is reported (owner's choice, 4 Dec 2026)."""
+    conn = connect_app_db()
+    with conn.cursor() as cursor:
+        seen = NOW - timedelta(hours=2)
+        sent = _news_item(cursor, 1, published=seen - timedelta(minutes=60), seen=seen)
+        cursor.execute(
+            "INSERT INTO news_deliveries (story_id, channel, ticker, status, delivered_at) "
+            "VALUES (%s, 'slack', 'NVDA', 'delivered', %s)",
+            (sent, seen + timedelta(seconds=30)),
+        )
+        _news_item(cursor, 2, published=NOW - timedelta(minutes=300), seen=NOW - timedelta(minutes=280))
+        # Out: a time without a clock, history, and an article first seen before the window.
+        _news_item(cursor, 3, published=NOW - timedelta(hours=9), seen=NOW - timedelta(hours=3), precision="date")
+        _news_item(cursor, 4, published=NOW - timedelta(days=30), seen=NOW - timedelta(hours=3), backfill=True)
+        _news_item(cursor, 5, published=NOW - timedelta(days=3), seen=NOW - timedelta(days=2))
+    conn.commit()
+    digest_notifier = RecordingNotifier()
+
+    send_daily_digest(_run(conn), conn, notifier=digest_notifier, now=NOW)
+
+    [digest] = digest_notifier.digests
+    assert digest.news_delay == DigestNewsDelay(
+        finnhub_articles=2, finnhub_median_minutes=40.0, alerts_sent=1, our_median_minutes=0.5
+    )
+    assert (
+        "News reached Finnhub a median of 40 minutes after it was published (2 articles). "
+        "SentinelStream sent 1 news alert a median of under a minute after first seeing the story."
+    ) in format_digest(digest)
+    [row] = _digests(conn)
+    assert row[6]["news_delay"] == {
+        "finnhub_articles": 2,
+        "finnhub_median_minutes": 40.0,
+        "alerts_sent": 1,
+        "our_median_minutes": 0.5,
+    }
+
+
+def test_the_delay_line_says_only_what_was_measured() -> None:
+    def text(delay: DigestNewsDelay) -> str:
+        polls = DigestPolls(288, 288, 288, NOW)
+        return format_digest(
+            Digest(DAY, NOW - timedelta(days=1), NOW, False, (), (), (), polls, news_polls=polls, news_delay=delay)
+        )
+
+    assert text(DigestNewsDelay(1, 62.4, 0, None)).endswith(
+        "all worked.\nNews reached Finnhub a median of 62 minutes after it was published (1 article)."
+    )
+    assert text(DigestNewsDelay(0, None, 0, None)).endswith("checked for news 288 times, all worked.")

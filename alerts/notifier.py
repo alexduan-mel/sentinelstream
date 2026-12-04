@@ -129,6 +129,21 @@ class DigestNewsCount:
 
 
 @dataclass(frozen=True)
+class DigestNewsDelay:
+    """How late news reached Slack in the window, in two parts (ADR 0032, Measuring it).
+
+    Finnhub's part: from an article's publish time to our first sight of it, for live articles with a
+    precise time first seen in the window. Our part: from a story's first sight to its Slack alert, for
+    alerts sent in the window. Only our part is held to the 15-minute target (owner's choice, 4 Dec 2026).
+    """
+
+    finnhub_articles: int
+    finnhub_median_minutes: float | None
+    alerts_sent: int
+    our_median_minutes: float | None
+
+
+@dataclass(frozen=True)
 class Digest:
     digest_date: date  # the New York date it is for
     window_start: datetime
@@ -144,6 +159,7 @@ class Digest:
     news_worth: tuple[DigestNews, ...] = ()
     news_counts: tuple[DigestNewsCount, ...] = ()
     news_polls: DigestPolls | None = None
+    news_delay: DigestNewsDelay | None = None
 
     @property
     def no_filings(self) -> bool:
