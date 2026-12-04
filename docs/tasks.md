@@ -34,7 +34,7 @@ Schedules are in New York time (ET) unless they are intervals. A task fails with
 | `extract_10k_sections` | default | Every hour | `SEC_USER_AGENT` | Risk factors and MD&A from the two latest 10-Ks ([ADR 0022](decisions/0022-10k-sections.md)) |
 | `backfill_news` | default | Every 5 min | `FINNHUB_API_KEY` | A year of each watchlist company's news, as history that is never pushed ([ADR 0032](decisions/0032-news.md)) |
 | `archive_raw_payloads` | default | Every hour | `DATA_BUCKET` | Moves buffered raw responses to S3 ([ADR 0030](decisions/0030-raw-payload-layer.md)) |
-| `compute_base_rates` | research | Daily 06:00 | none | Base rates for every kind of high alert ([ADR 0015](decisions/0015-base-rate-calculator.md), [0018](decisions/0018-alert-base-rates.md)) |
+| `compute_base_rates` | research | Daily 06:00 | none | Base rates for every kind of high alert, by market, by large company and by industry ([ADR 0015](decisions/0015-base-rate-calculator.md), [0018](decisions/0018-alert-base-rates.md), [0034](decisions/0034-large-cap-base-rates.md)) |
 | `check_market_bars` | research | Daily 08:00 | none | Fails loudly if a trading day's market-wide bars are missing or look partial |
 | `diff_10k_sections` | research | Every hour | none | Paragraphs added, removed and changed since the year before ([ADR 0023](decisions/0023-10k-year-over-year-diff.md)) |
 | `summarize_10k_changes` | research | Every hour | `ANTHROPIC_API_KEY` | Cited summaries of the most significant 10-K changes ([ADR 0024](decisions/0024-10k-change-summaries.md)) |

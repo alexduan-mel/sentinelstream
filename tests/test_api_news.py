@@ -115,7 +115,9 @@ def test_high_only_and_seen_since(signed_in_client, connect_app_db) -> None:
     # High for NBIS, not for AMZN: the filter applies to the chosen company's score.
     assert signed_in_client.get("/api/news", params={"importance": "high", "ticker": "AMZN"}).json()["total"] == 0
 
-    today = datetime.now(UTC).date()
+    from ingestion.market_calendar import NEW_YORK
+
+    today = datetime.now(UTC).astimezone(NEW_YORK).date()  # seen_since is a New York date
     since_today = signed_in_client.get("/api/news", params={"importance": "high", "seen_since": today}).json()
     assert since_today["total"] == 1
     tomorrow = today + timedelta(days=2)
