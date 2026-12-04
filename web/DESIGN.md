@@ -44,7 +44,7 @@ Nothing is smaller than 12px.
 - 8px spacing grid, 4px inside tables and tags. Page padding 24px (16px below 640px wide).
 - No shadows. Depth comes from 1px borders and the three background steps in `tokens.json`.
 - Reference width 1440px. Content spans the full width, except the sign-in form.
-- **Phones** (below 768px wide), mainly for opening an alert from a Slack link: the page never scrolls sideways. The top bar takes two rows (the wordmark, which never wraps, with the zone toggle and user menu, then the five tabs, closer together). A table wider than the screen scrolls sideways inside its own box, with its columns sized to their content so none is squeezed away. The Alerts list becomes a stack of rows (see Alerts).
+- **Phones** (below 768px wide), mainly for opening an alert from a Slack link: the page never scrolls sideways. The top bar takes two rows (the wordmark, which never wraps, with the zone toggle and user menu, then the five tabs, closer together). A table wider than the screen scrolls sideways inside its own box, with its columns sized to their content so none is squeezed away. The Filings list becomes a stack of rows (see Events).
 
 **Changes needed in code** (current values → spec):
 
@@ -55,8 +55,8 @@ Nothing is smaller than 12px.
 
 ## Layout
 
-- **Top bar** (48px, full width, bottom border): the text wordmark "SentinelStream" on the left; nav tabs **Alerts, Watchlist, Journal, Tasks, Glossary**, with a 2px underline on the active tab (clicking the selected tab from one of its sub-pages, such as an open alert or a ticker page, returns to the tab's own page); on the right, a user menu showing the username, with "Sign out". Left of the user menu, a small ET | AEDT toggle for the time zone (hidden when the browser's own zone is US Eastern). Nothing else goes in the top bar.
-- **Page**: a title row (title plus a muted count, e.g. "Alerts · 15"), an optional filter row, then content. Pages scroll normally. There are no docked panes, no command palette and no keyboard-shortcut bar.
+- **Top bar** (48px, full width, bottom border): the text wordmark "SentinelStream" on the left; nav tabs **Events, Watchlist, Journal, Tasks, Glossary**, with a 2px underline on the active tab (clicking the selected tab from one of its sub-pages, such as an open filing or a ticker page, returns to the tab's own page); on the right, a user menu showing the username, with "Sign out". Left of the user menu, a small ET | AEDT toggle for the time zone (hidden when the browser's own zone is US Eastern). Nothing else goes in the top bar.
+- **Page**: a title row (title plus a muted count, e.g. "Journal · 15"; Events puts its counts on its tabs), an optional filter row, then content. Pages scroll normally. There are no docked panes, no command palette and no keyboard-shortcut bar.
 - **Times**: stored in UTC. Shown in US Eastern by default (`14:32 ET`), or in the browser's own zone (`14:32 AEDT`; AEST in winter, as Intl follows daylight saving) when the viewer picks it with the ET | AEDT toggle in the top bar. The choice is remembered per browser. Today: the clock time with a muted relative time (`8m ago`). Earlier: `Nov 23 14:32 ET`. Hovering a time shows the same moment in the other zone. Schedules tied to the US market keep ET ("Weekdays 18:30 ET"). The accepted-date filter uses calendar days in the zone shown. Durations: `3.4s`.
 - **States**: every data view has a loading state (Table `loading`), an empty state (one line of muted text, no illustration) and an error state (inline Ant Design `Alert` with a Retry button).
 
@@ -77,43 +77,67 @@ Data: `task_definitions`, `task_runs`.
 - Clicking anywhere on a row (or its +) expands it. The expanded row shows the trace ID (UUID, with a Copy button), the full error message, and `meta` as formatted JSON, plus "Run again", which queues a new run with the same parameters. There are no per-step timings: `task_runs` does not record them.
 - While any run is pending or running, the page polls every 10 seconds.
 
-### Alerts (`/`, list in M0, materiality in M1)
+### Events (`/`; Filings in M0–M1, News in M5)
 
-Built in M1 except Alert detail. **Description** says what every filing is, in plain words: an 8-K's items with their titles from Form 8-K, one per line; a Form 4's trades by kind, largest first, at most two kinds then a count ("Sale 12,000 sh, withheld for tax 1,200 sh"), over a muted line naming who filed it and their role, from the Form 4 XML; any other form, what it is for ("Notice of a planned sale of restricted or control shares" for a 144, "(amended)" for an amendment). A form not yet described is a muted dash. A filing linked to several watchlist issuers shows each ticker. **Materiality · Slack** is one cell: the tag (High if the rules flag it for any linked issuer, a dash until the filing is classified; hovering shows the rule's reason), and for a High filing what happened in Slack: "Pushed" with the Slack time, "Queued" while waiting (hover for the last error), "Skipped" for an alert that will never be sent (hover for why), "History" when every company loaded it as history, or "Not queued yet" in the moment before the poll queues it. A Low filing is the tag alone: Low is never pushed. Hover explanations use Ant Design tooltips, which appear at once; a native `title` waits about a second and is easy to miss. The poll line reads "Polls every 5 min · last ran 2m ago · next in 3m" and refreshes every minute.
+Everything that happened to the watchlist companies, one source per tab. An **alert** is the High subset that is pushed to Slack; the page shows more than that, so it is called Events, after the `events` index it reads (ADR 0029). The tab in the top bar is **Events**.
+
+```
+Events                          Polls every 5 min · last ran 1m ago · next in 4m   Updated 1m ago   ⟳ Refresh
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ News · 22 High today    Filings · 1 High today                                       Slack news alerts ◉
+ ━━━━━━━━━━━━━━━━━━━━
+ [ All companies       ▾ ]   Importance  High | All     Scope  About the company | All mentions
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Published · Company · Headline · Outlet · Importance                        (the selected tab's table)
+```
+
+From top to bottom:
+
+- **Title row:** "Events" with no count; the counts are on the tabs, and the total is in "1–50 of 4,665" under the table. On the right, freshness for the selected tab: its poll line, "Updated 4m ago" for the list shown, and a **Refresh** button (see each tab).
+- **Tabs:** Ant Design `Tabs` with the 2px accent underline used by the top bar, directly under the title row, so which source is shown is the first thing read. **News** first and the default, then **Filings**, kept in the address (`?view=filings`; News, the default, is left out, and older `?view=news` links still work).
+- **Why News first:** there is news about the watchlist every day, while High filings come a few times a week and each one already reaches Slack within minutes. The page is for the daily look at what's new; the rare filing is made hard to miss by its count instead.
+- **Counts:** each tab adds "· N High today" when N > 0: stories first seen, or filings accepted, today in New York and High for a watchlist company. News's count is muted, since there is High news most days. Filings's count is amber (`semantic.warning`, the High color), since a High filing is rare and was pushed. Both are re-counted every minute from the list endpoints with today's date and High; no new API.
+- Switching tabs keeps the companies and drops the other tab's filters. An open filing always shows the Filings tab.
+- **Filter row:** the company select first, then the selected tab's filters. A Segmented whose options don't name it gets a muted 12px label in front ("Importance", "Scope", "Materiality"), so neighbouring High | All and About the company | All mentions controls read as different things.
+- **Companies:** an Ant Design `Select` in multiple mode, 240px wide, with search, placeholder "All companies", and options "NVDA · NVIDIA Corp" matched on ticker or name. Selected companies show as tags inside it, at most 3, then "+2". Several can be on; clearing it shows all companies. It scales to any watchlist size, which a row of chips does not. A ticker in the address that is no longer on the watchlist stays selected, so it can be removed. Kept in the address as today (`?ticker=NVDA&ticker=AMZN`).
+- **On a phone**, the tabs stay one row, and the company select and each filter take the full width, one per line.
+
+#### News tab (default, M5)
+
+Watchlist news from Finnhub (ADR 0032).
+
+- **Freshness:** the poll line is the news poll's ("Polls every 5 min · last ran 1m ago · next in 4m", or "News polling is off"), re-read every minute. The list is kept in memory and changes only on Refresh, as on the Filings tab.
+- **High news by default**, like High filings on the Filings tab: an Importance Segmented, **High** (default) or **All** (`importance=all` in the address). An empty default list reads "No High news yet".
+- A Scope Segmented: **About the company** (default: the company leads the headline or is named as $TICKER) or **All mentions**, kept in the address (`scope=all`; the default is left out).
+- **Slack news alerts** switch at the right end of the tab strip, shown only on this tab and apart from the filters, since it is a setting and changes nothing in the list (step 3a): on, or off with "Off since 14:20 ET (admin); filings still go to Slack" in muted text beside it. It saves at once and takes effect before the next news message; filing alerts never read it, and turning it back on sends no backlog. On a phone it sits under the filters.
+- One table, newest first by publication, with the same day headings as the Filings tab: Published (clock time; a muted "History" line for stories loaded with a company's first news) · Company (one line per linked company; "· Mentions" or "· In summary" muted when it isn't the subject, with the reason on hover) · Headline (a link to the article in a new tab, over a muted line of its summary) · Outlet ("Yahoo", "Benzinga + Yahoo", "Yahoo + 2 more") · Importance (`High` amber, `Medium` and `Low` neutral; hovering shows the kind of event and reason, the quoted words, and "Judged by Claude Haiku" or "Judged by keyword rules (why)"; a muted dash for history, which is never judged, and for a story not judged yet).
+- Rows don't open a detail: the headline is the link. On a phone: "NBIS · Yahoo", the headline, then the clock time.
+- Empty: "No news yet", or "No news matches these filters". Slack status joins in a later M5 step.
+
+#### Filings tab (`/?view=filings`)
 
 Data: `filings` plus the M1 materiality and notification records.
+
+**Description** says what every filing is, in plain words: an 8-K's items with their titles from Form 8-K, one per line; a Form 4's trades by kind, largest first, at most two kinds then a count ("Sale 12,000 sh, withheld for tax 1,200 sh"), over a muted line naming who filed it and their role, from the Form 4 XML; any other form, what it is for ("Notice of a planned sale of restricted or control shares" for a 144, "(amended)" for an amendment). A form not yet described is a muted dash. A filing linked to several watchlist issuers shows each ticker. **Materiality · Slack** is one cell: the tag (High if the rules flag it for any linked issuer, a dash until the filing is classified; hovering shows the rule's reason), and for a High filing what happened in Slack: "Pushed" with the Slack time, "Queued" while waiting (hover for the last error), "Skipped" for an alert that will never be sent (hover for why), "History" when every company loaded it as history, or "Not queued yet" in the moment before the poll queues it. A Low filing is the tag alone: Low is never pushed. Hover explanations use Ant Design tooltips, which appear at once; a native `title` waits about a second and is easy to miss.
 
 - One table, newest first, never grouped by company or materiality: Accepted · Ticker · Form · Description (e.g. "Item 5.02 · Departure of directors or officers", "Open-market purchase 12,400 sh") · Materiality · Slack (`High` amber with its Slack status, `Low` neutral) · "SEC ↗" link to the filing.
 - **On a phone** the table becomes a stack of rows under the same day headings: "NVDA · 8-K"; the first line of the Description, with "+2 more" for further 8-K items; then the clock time and the Materiality · Slack cell. Tapping a row opens the detail full screen.
 - **Day headings:** a row spanning the table starts each calendar day in the zone shown ("Today · Mon, Nov 30", "Yesterday · Sun, Nov 29", "Wed, Nov 25", with the year when it isn't this year), on the surface background and not clickable. Accepted then shows the clock time only ("16:10 ET", with "8m ago" today); hovering still gives the date and time in the other zone. Pagination sits under the table, since the headings are extra rows.
-- **Company chips** above the filters: "All companies", then one chip per watchlist company. A click turns a company on or off, so one click narrows the list to it, and several can be on; "All companies" turns them all off. A ticker in the address that is no longer on the watchlist keeps its chip, so it can be turned off.
-- One filter row under the chips: materiality Segmented (High / Low / All), form type select, date range.
+- Filters after the company select: Materiality Segmented (High / Low / All), form type select, date range.
 - **The list shows High filings by default**: that is what was pushed or would be. Low and All are one click away. An empty default list reads "No High filings yet".
 - High means materiality rules v0 only: 8-K items 1.01, 2.02, 4.02 and 5.02, and Form 4 open-market purchases (code P). Everything else is Low.
-- Each row ends with a **Details** link (opens Alert detail) and "SEC ↗" (opens EDGAR); clicking anywhere else on the row opens Alert detail too, unless text is being selected.
-- The filters live in the address (`/?ticker=NVDA&materiality=all&page=2`; High, the default, is left out, and older links with `materiality=high` still work), and a filter change replaces it rather than adding a history step, so Back and bookmarks return to the same filtered list. No model-written summaries in M1.
-- **Freshness, on the title row's right:** the poll line ("Polls every 5 min · last ran 2m ago · next in 3m", re-read every minute), "Updated 4m ago" for the list shown, and a **Refresh** button. A list once loaded is kept in memory for the session, so returning to it (from an alert, or from another tab) shows it at once, as it was. It changes only on Refresh. Each minute a quiet check asks whether newer filings match the filters; if so, an info line says "3 new filings since this list was loaded" with **Show** (back to page 1, reloaded). The table never reorders on its own while it is being read.
+- Each row ends with a **Details** link (opens Filing detail) and "SEC ↗" (opens EDGAR); clicking anywhere else on the row opens Filing detail too, unless text is being selected.
+- The filters live in the address (`/?view=filings&ticker=NVDA&materiality=all&page=2`; High, the default, is left out, and older links with `materiality=high` still work), and a filter change replaces it rather than adding a history step, so Back and bookmarks return to the same filtered list. An older address with Filings filters (`materiality`, `form`, `from`, `to`) and no `view` opens the Filings tab, since Filings used to be the default.
+- **Freshness:** the poll line is the SEC poll's ("Polls every 5 min · last ran 2m ago · next in 3m", re-read every minute). A list once loaded is kept in memory for the session, so returning to it (from a filing, or from another tab) shows it at once, as it was. It changes only on Refresh. Each minute a quiet check asks whether newer filings match the filters; if so, an info line says "3 new filings since this list was loaded" with **Show** (back to page 1, reloaded). The table never reorders on its own while it is being read.
 
-### News view (`/?view=news`, M5)
+### Filing detail (`/filings/:accession`, reading pane)
 
-Watchlist news from Finnhub (ADR 0032), on the Alerts page. A **Filings | News** Segmented starts the filter row in both views; switching keeps the company chips and drops the other view's filters. An open filing always shows the filings view.
-
-- Title row, freshness and chips as for filings; the poll line is the news poll's ("Polls every 5 min · …", or "News polling is off").
-- **High news by default**, like High filings: an Importance Segmented, **High** (default) or **All** (`importance=all` in the address). The Filings | News switch reads "News · 2 High" when stories were judged High today (New York), re-counted every minute, so they're noticed from the filings view. An empty default list reads "No High news yet".
-- A Segmented: **About the company** (default: the company leads the headline or is named as $TICKER) or **All mentions**, kept in the address (`scope=all`; the default is left out).
-- **Slack news alerts** switch at the right of the filter row (step 3a): on, or off with "Off since 14:20 ET (admin); filings still go to Slack" in muted text. It saves at once and takes effect before the next news message; filing alerts never read it, and turning it back on sends no backlog.
-- One table, newest first by publication, with the same day headings: Published (clock time; a muted "History" line for stories loaded with a company's first news) · Company (one line per linked company; "· Mentions" or "· In summary" muted when it isn't the subject, with the reason on hover) · Headline (a link to the article in a new tab, over a muted line of its summary) · Outlet ("Yahoo", "Benzinga + Yahoo", "Yahoo + 2 more") · Importance (`High` amber, `Medium` and `Low` neutral; hovering shows the kind of event and reason, the quoted words, and "Judged by Claude Haiku" or "Judged by keyword rules (why)"; a muted dash for history, which is never judged, and for a story not judged yet).
-- Rows don't open a detail: the headline is the link. On a phone: "NBIS · Yahoo", the headline, then the clock time.
-- Empty: "No news yet", or "No news matches these filters". Slack status joins in a later M5 step.
-
-### Alert detail (`/alerts/:accession`, reading pane)
-
-Opening a filing slides its detail in from the right while the list narrows to a 220px column beside it, on the same page: the list is never reloaded or scrolled away. The address becomes `/alerts/<accession>` with the list's filters kept (`?materiality=high`), so a link from Slack, the Journal or a bookmark opens the same view. The Alerts tab stays selected.
+Opening a filing slides its detail in from the right while the list narrows to a 220px column beside it, on the same page: the list is never reloaded or scrolled away. The address becomes `/filings/<accession>` with the list's filters kept (`?materiality=high`), so a link from Slack, the Journal or a bookmark opens the same view. The Events tab stays selected. Older `/alerts/<accession>` addresses, from bookmarks and browser history, redirect to `/filings/<accession>` with their query kept; links inside the app (Journal, Log a decision) point at `/filings/` directly.
 
 - **The narrow column:** the same day headings, and one row per filing on the page, two lines: "NVDA · 8-K" (with "High" in amber when it is) and the accepted clock time. The open filing is marked with the accent rule and kept in view. Clicking a row opens it. Under the rows, "1–50 of 4,665". While open, the filter row collapses to one muted line ("Filtered: NVDA · High").
 - **Moving:** ↑ and ↓ (or **‹ Newer** and **Older ›** in the pane's toolbar) open the next filing up or down; past the end of a page they load the next or previous page and open its first or last filing. Arrow keys are left alone while a text field, select or date picker has focus. Moving replaces the address, so Back closes the pane rather than stepping back through each filing.
-- **Closing:** × in the toolbar, Esc, browser Back, or the Alerts tab. The full table returns as it was, at the same scroll position. A muted "↑ ↓ to move · Esc to close" sits by the toolbar on wide screens.
-- The column and the pane scroll separately and fill the window's height. Below 768px wide there is no room for both: the pane takes the screen, with "← Alerts" above it.
+- **Closing:** × in the toolbar, Esc, browser Back, or the Events tab. The full table returns as it was, at the same scroll position. A muted "↑ ↓ to move · Esc to close" sits by the toolbar on wide screens.
+- The column and the pane scroll separately and fill the window's height. Below 768px wide there is no room for both: the pane takes the screen, with "← Events" above it.
 - Details already opened this session are kept in memory, so stepping back to one is instant; Refresh forgets them.
 
 The pane's content, in reading order: what the filing is and says, then what followed similar filings, then the record of how it was found and pushed, folded away.
@@ -149,7 +173,7 @@ The text of `docs/glossary.md`, the one source for both GitHub and the app: plai
 
 ### Ticker (`/watchlist/:symbol`, M3)
 
-Opened from a ticker on Watchlist (a link once SEC has tied it to a company) or from "Key financials:" on Alert detail. The Watchlist tab stays selected.
+Opened from a ticker on Watchlist (a link once SEC has tied it to a company) or from "Key financials:" on Filing detail. The Watchlist tab stays selected.
 
 Data: `GET /api/instruments/{symbol}/financials` (ADR 0020), from `xbrl_facts`.
 
@@ -175,7 +199,7 @@ The owner's own decisions (ADR 0025). Data: `GET /api/journal`.
 - Title "Journal · N", with a primary "Log a decision" button on the right. Under it, a ticker select (in the address, `?ticker=NVDA`, replacing rather than adding a history step) and a muted line naming the tickers with an open position ("Open positions: NVDA", or "No open positions").
 - Data: `GET /api/journal` (`?symbol=` when filtered, so the summaries cover the same entries), with scores, alpha and beta, the combined record and the money view (ADRs 0026–0028), worked out on each load.
 - **Record of calls** (when any entry is measured): one plain paragraph, counts first: "8 of 12 measured entries have 20+ trading days: 5 right (green), 3 wrong (red). Average alpha of the calls: +2.1%. Beta of what you held: 1.42, over 230 days. 4 more are too early to judge." A muted line says each entry counts once, what alpha is, how Trimmed, Closed and Pass are judged, and to read the counts first. At most 880px wide.
-- One table, newest first: Logged (time) · Ticker (link to its ticker page) · Action (neutral tag with what it means on hover; a red "Withdrawn" tag beside it, with the reason on hover) · Thesis (up to three lines; "Corrected" in muted text when it was; "From 8-K · Nov 19, 2026" under it, linking to Alert detail) · Trade ("Nov 20, 2026 · $185.25 · 12.5 sh"; "Next close" muted, explained on hover, when no trade was given; "Not a trade" for a Pass) · Return · vs QQQ · Alpha · Beta · Call · a **Details** link. Score headers have an ⓘ in plain words.
+- One table, newest first: Logged (time) · Ticker (link to its ticker page) · Action (neutral tag with what it means on hover; a red "Withdrawn" tag beside it, with the reason on hover) · Thesis (up to three lines; "Corrected" in muted text when it was; "From 8-K · Nov 19, 2026" under it, linking to Filing detail) · Trade ("Nov 20, 2026 · $185.25 · 12.5 sh"; "Next close" muted, explained on hover, when no trade was given; "Not a trade" for a Pass) · Return · vs QQQ · Alpha · Beta · Call · a **Details** link. Score headers have an ⓘ in plain words.
   - Return, vs QQQ and Alpha are signed percentages, green above zero and red below. Hovering Return gives where it started (your trade price or the close) and ended (the Closed entry or the latest close), the dates and sessions, and QQQ's and SPY's returns over the same days; a trade price outside its day's range is marked "*" and explained. Hovering Alpha gives the split ("Return +12.0% = market part +9.0% + alpha +3.0%"), beta × QQQ, and r² with the day count.
   - Before a close to start from: "Waiting" (muted, explained on hover). Under 20 trading days: Alpha "Too early" (muted, with the day count on hover), Beta and Call a dash. Withdrawn entries have no score.
   - Call is "Right" (green) or "Wrong" (red), with the rule for that action on hover.
@@ -188,9 +212,9 @@ The owner's own decisions (ADR 0025). Data: `GET /api/journal`.
 
 ### Log a decision (`/journal/new`, M4)
 
-Opened from "Log a decision" on Journal (`?ticker=` when filtered) or from Alert detail (`?ticker=NVDA&alert=<accession>`). The Journal tab stays selected. A single column, at most 640px wide.
+Opened from "Log a decision" on Journal (`?ticker=` when filtered) or from Filing detail (`?ticker=NVDA&alert=<accession>`). The Journal tab stays selected. A single column, at most 640px wide.
 
-- "← Journal" (or "← Alert" when opened from one), then the title.
+- "← Journal" (or "← Filing" when opened from one), then the title.
 - **Ticker:** a select of ready watchlist companies only, and a muted line saying whether it has an open position in the Journal.
 - **From alert** (only when opened from one): the form and items, linking back to the alert, its acceptance time, and "Don't link" (and "Link it again"). An alert filed for another ticker says it won't be linked.
 - **What you did:** Opened · Added · Trimmed · Closed · Pass as a button group. Actions the position doesn't allow are disabled, with why on hover. The chosen one's meaning is shown under it.
