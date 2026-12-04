@@ -250,6 +250,27 @@ class AsOf:
         )
         return [MarketBar(*row) for row in rows]
 
+    def traded_value_cutoffs(self, rank: int) -> dict[date, float]:
+        """Each trading day's ``rank``-th largest traded value (volume × VWAP) across every symbol,
+        for days whose close came before ``as_of`` (ADR 0034). A day with fewer symbols is left out.
+
+        Every bar of a day becomes known at that day's close, so ranking within each day and then
+        keeping only days known before ``as_of`` can never see later data.
+        """
+        if rank < 1:
+            raise ValueError("rank must be 1 or more")
+        rows = self._select(
+            "SELECT r.trading_date, r.value FROM ("
+            " SELECT m.trading_date, m.known_at, m.volume * m.vwap AS value,"
+            " row_number() OVER (PARTITION BY m.trading_date ORDER BY m.volume * m.vwap DESC, m.symbol) AS place"
+            " FROM market_bars m WHERE m.volume IS NOT NULL AND m.vwap IS NOT NULL) r",
+            "r.known_at",
+            ["r.place = %(rank)s"],
+            {"rank": rank},
+            order_by="r.trading_date",
+        )
+        return {day: float(value) for day, value in rows}
+
     def splits(self, symbol: str, *, start: date | None = None, end: date | None = None) -> list[Split]:
         """Splits of ``symbol`` (matched exactly) in effect before ``as_of``, by execution date.
 

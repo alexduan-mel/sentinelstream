@@ -160,7 +160,7 @@ export type BaseRate = {
   event_kind: "insider_purchase" | "8k_item";
   event_key: string;
   label: string;
-  scope: "industry" | "market";
+  scope: "large" | "industry" | "market";
   scope_label: string;
   as_of: string;
   variants: Record<BaseRateVariant, Record<string, BaseRateStats | null>>;

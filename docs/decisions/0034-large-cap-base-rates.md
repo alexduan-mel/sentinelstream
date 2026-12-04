@@ -1,6 +1,6 @@
 # 0034: A large-cap base-rate scope
 
-Status: proposed, 3 Dec 2026. For M5 week 4.
+Status: accepted, 4 Dec 2026 (owner merged #106, top 500). Built in M5 week 4.
 
 ## Context
 
@@ -45,3 +45,5 @@ The label says which: "Based on past filings from the 500 most traded US-listed 
 ## Rollout
 
 One PR: the as-of reader for cutoffs, the `large` scope in the daily run, the alert's choice and label, and the Alert detail and Slack wording. Then tick the large-cap box once an alert on a watchlist company shows a `large` base rate on prod.
+
+**As built (4 Dec 2026).** `AsOf.traded_value_cutoffs(rank)` ranks each day's bars by volume × VWAP and keeps days closed before `as_of`. Every bar of a day becomes known at that day's close, so ranking within a day can't see later data. `research/base_rates.py` marks each outcome `large` (at least 10 cutoff days in the window), and the daily run stores the `large` scope. Migration 040 widens `base_rates`' scope check, which allowed only `market` and `sic2:NN`. The alert side (`alerts/base_rate.py`, `large_now`) compares the company's last 20 sessions with the same cutoff. The large-cap box is ticked once an alert on a watchlist company shows a `large` base rate on prod.

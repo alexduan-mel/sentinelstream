@@ -19,6 +19,11 @@ whose last close before entry was at least $5 (as traded, so a later split can't
 answer), with a median traded value of at least $1M a day over the 20 sessions before entry.
 ``UNFILTERED`` keeps every stock that traded on the entry day. Both are always reported side by
 side.
+
+**Large companies** (ADR 0034). Each outcome also says whether its stock was large before entry:
+its median traded value over those 20 sessions was at least the median, over the same sessions, of
+each day's ``LARGE_RANK``-th largest traded value across all stocks. The daily run stores them as a
+scope of their own, ``large``, beside ``market`` and each industry.
 """
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
+from statistics import median
 from typing import Any
 
 from psycopg2.extensions import connection as Connection
@@ -75,6 +81,8 @@ class Outcome:
     benchmark_return: float
     reference_return: float | None
     ended_early: bool
+    # Traded like one of the LARGE_RANK most traded stocks in the 20 sessions before entry (ADR 0034).
+    large: bool = False
 
     @property
     def net_return(self) -> float:
@@ -139,6 +147,7 @@ class _Prepared:
     traded_value: float | None
     window_bars: int
     spread: float | None
+    large: bool
 
 
 class _Series:
@@ -157,11 +166,16 @@ class KindResult:
 
 
 def evaluate_kinds(
-    reader: AsOf, events_by_kind: dict[str, list[Event]], variants: tuple[Settings, ...] = (MAIN, UNFILTERED)
+    reader: AsOf,
+    events_by_kind: dict[str, list[Event]],
+    variants: tuple[Settings, ...] = (MAIN, UNFILTERED),
+    *,
+    cutoffs: dict[date, float] | None = None,
 ) -> tuple[dict[str, KindResult], list[date]]:
     """Outcomes of several kinds of event in one pass: each stock's bars are read once for all kinds.
 
-    Returns each kind's results and the sessions loaded.
+    With ``cutoffs`` (each day's ``LARGE_RANK``-th largest traded value), each outcome says whether
+    its stock was large before entry (ADR 0034). Returns each kind's results and the sessions loaded.
     """
     benchmark_symbol = variants[0].benchmark
     if any(v.benchmark != benchmark_symbol for v in variants):
@@ -197,7 +211,7 @@ def evaluate_kinds(
         series, splits = _Series(bars), reader.splits(symbol)
         for kind, event in tagged:
             kinds[kind].matched += 1
-            prepared = _prepare(event, series, splits, sessions, closes_at, lookback)
+            prepared = _prepare(event, series, splits, sessions, closes_at, lookback, cutoffs or {})
             for result in kinds[kind].variants.values():
                 if isinstance(prepared, str):
                     result.skipped[prepared] += 1
@@ -231,7 +245,15 @@ def evaluate(reader: AsOf, events: list[Event], variants: tuple[Settings, ...] =
     }
 
 
-def _prepare(event, series, splits, sessions, closes_at, lookback) -> _Prepared | str:
+def is_large(traded_value: float | None, cutoffs: list[float]) -> bool:
+    """Large: the stock's median traded value before entry is at least the median, over the same
+    sessions, of each day's ``LARGE_RANK``-th largest (ADR 0034). Needs most of the window."""
+    if traded_value is None or len(cutoffs) < LARGE_MIN_DAYS:
+        return False
+    return traded_value >= median(cutoffs)
+
+
+def _prepare(event, series, splits, sessions, closes_at, lookback, cutoffs) -> _Prepared | str:
     idx = entry_index(sessions, closes_at, event.known_at)
     if idx is None:
         return "no_session_after_event"
@@ -242,13 +264,16 @@ def _prepare(event, series, splits, sessions, closes_at, lookback) -> _Prepared 
     window = [series.by_date[d] for d in sorted(window_dates) if d in series.by_date]
     earlier = [d for d in series.dates if d < entry_date]
     pre_close = series.by_date[earlier[-1]].close if earlier else None
+    traded_value = median_traded_value(window)
+    window_cutoffs = [cutoffs[d] for d in sorted(window_dates) if d in cutoffs]
     return _Prepared(
         event=event,
         entry_idx=idx,
         pre_close=pre_close,
-        traded_value=median_traded_value(window),
+        traded_value=traded_value,
         window_bars=len(window),
         spread=abdi_ranaldo_spread(window, splits),
+        large=is_large(traded_value, window_cutoffs),
     )
 
 
@@ -307,12 +332,17 @@ def _apply(result, prepared, series, splits, sessions, benchmark, benchmark_spli
                 benchmark_return=bench.gross_return,
                 reference_return=reference_return,
                 ended_early=leg.ended_early,
+                large=prepared.large,
             )
         )
 
 
 EVENT_KINDS = ("alerts", "insider_purchases", "8k_items")
 MARKET = "market"
+LARGE = "large"
+# ADR 0034: large means trading like one of the 500 most traded US stocks before the event.
+LARGE_RANK = 500
+LARGE_MIN_DAYS = 10
 
 
 def industry_scope(sic: str | None) -> str | None:
@@ -331,12 +361,16 @@ def alert_events(reader: AsOf) -> dict[tuple[str, str], list[Event]]:
 
 
 def alert_base_rate_rows(reader: AsOf) -> tuple[list[tuple], dict[str, Any]]:
-    """Rows for ``base_rates``: each alert kind, for the whole market and for each industry.
+    """Rows for ``base_rates``: each alert kind, for the whole market, for large companies (ADR 0034)
+    and for each industry.
 
     Returns the rows and a short summary for the run's meta.
     """
     events = alert_events(reader)
-    results, sessions = evaluate_kinds(reader, {f"{kind}:{key}": evs for (kind, key), evs in events.items()})
+    cutoffs = reader.traded_value_cutoffs(LARGE_RANK)
+    results, sessions = evaluate_kinds(
+        reader, {f"{kind}:{key}": evs for (kind, key), evs in events.items()}, cutoffs=cutoffs
+    )
     industries = reader.issuer_industries()
     rows: list[tuple] = []
     summary: dict[str, Any] = {}
@@ -345,6 +379,7 @@ def alert_base_rate_rows(reader: AsOf) -> tuple[list[tuple], dict[str, Any]]:
         for variant_name, variant in result.variants.items():
             scopes: dict[str, list[Outcome]] = defaultdict(list)
             scopes[MARKET] = variant.outcomes
+            scopes[LARGE] = [outcome for outcome in variant.outcomes if outcome.large]
             for outcome in variant.outcomes:
                 scope = industry_scope(industries.get(outcome.event.issuer_cik))
                 if scope:
@@ -353,13 +388,20 @@ def alert_base_rate_rows(reader: AsOf) -> tuple[list[tuple], dict[str, Any]]:
                 for horizon, stats in horizon_summaries(outcomes, variant.settings.horizons).items():
                     if stats is not None:
                         rows.append((kind, key, scope, variant_name, int(horizon), stats))
-        main_market = horizon_summaries(result.variants[MAIN.name].outcomes, MAIN.horizons)
+        main_outcomes = result.variants[MAIN.name].outcomes
+        main_market = horizon_summaries(main_outcomes, MAIN.horizons)
+        main_large = horizon_summaries([o for o in main_outcomes if o.large], MAIN.horizons)
         summary[name] = {
             "events": result.events,
             "matched": result.matched,
             "main_n": {h: (s["n"] if s else 0) for h, s in main_market.items()},
+            "large_n": {h: (s["n"] if s else 0) for h, s in main_large.items()},
         }
-    return rows, {"sessions": [sessions[0].isoformat(), sessions[-1].isoformat()], "kinds": summary}
+    return rows, {
+        "sessions": [sessions[0].isoformat(), sessions[-1].isoformat()],
+        "large_cutoff_days": len(cutoffs),
+        "kinds": summary,
+    }
 
 
 _STAT_COLUMNS = (

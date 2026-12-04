@@ -452,7 +452,7 @@ The range the true typical result probably lies in, given how many events there 
 **See also:** Sample size; Base rate
 
 ### Pooling
-Combining similar events from other companies when a company has too few of its own, so a base rate rests on a reasonable sample. SentinelStream uses the company's broad industry when it has at least 30 past events of the kind, and otherwise all US-listed companies, and says which.
+Combining similar events from other companies when a company has too few of its own, so a base rate rests on a reasonable sample. For a company that trades like one of the 500 most traded US stocks, SentinelStream first uses past events at companies that did too. Otherwise, or when those are fewer than 30, it uses the company's broad industry when that has at least 30 past events of the kind, and otherwise all US-listed companies, and says which.
 
 **See also:** Industry (SIC group); Base rate; Sample size
 
