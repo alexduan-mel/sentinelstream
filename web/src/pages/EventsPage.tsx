@@ -7,7 +7,15 @@ import {
   useState,
   type ReactNode
 } from "react";
-import { Link, useLocation, useMatch, useNavigate, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  Navigate,
+  useLocation,
+  useMatch,
+  useNavigate,
+  useParams,
+  useSearchParams
+} from "react-router-dom";
 import dayjs from "dayjs";
 import {
   Alert,
@@ -46,14 +54,17 @@ import { LoadError } from "../components/LoadError";
 import { PageTitle } from "../components/PageTitle";
 import { EMPTY, Timestamp } from "../components/Timestamp";
 import {
-  CompanyChips,
+  CompanySelect,
   DayHeading,
+  EventTabs,
+  FilterLabel,
   isDay,
-  ViewSwitch,
+  rangeLabel,
   withDayHeadings,
-  type AlertsView,
-  type DayRow
+  type DayRow,
+  type EventsView
 } from "../components/ListParts";
+import { NewsAlertsSwitch } from "../components/NewsAlertsSwitch";
 import { AlertDetail, clearDetailCache } from "./AlertDetail";
 import { NewsView } from "./NewsView";
 import { dayKey, formatClock, formatRelative, US_EASTERN, zoneLabel } from "../lib/time";
@@ -183,13 +194,20 @@ function DetailsLink({ accessionNo }: { accessionNo: string }) {
   const { search } = useLocation();
   return (
     <Link
-      to={`/alerts/${accessionNo}${search}`}
+      to={`/filings/${accessionNo}${search}`}
       state={{ fromList: true }}
       aria-label={`Details of ${accessionNo}`}
     >
       Details
     </Link>
   );
+}
+
+/** An address's query with ``view=filings`` set, for going back to the Filings tab. */
+function filingsQuery(search: string): string {
+  const params = new URLSearchParams(search);
+  params.set("view", "filings");
+  return params.toString();
 }
 
 /** Lists already loaded this session, by query: going back to one shows it at once, as it was. It
@@ -304,8 +322,8 @@ type Filters = {
   page: number;
 };
 
-/** The list's filters live in the address (?ticker=NVDA&materiality=all&page=2), so Back,
- *  "← Alerts" and bookmarks all return to the same view. The list shows High filings unless the
+/** The list's filters live in the address (?view=filings&ticker=NVDA&materiality=all&page=2), so
+ *  Back, "← Events" and bookmarks all return to the same view. The list shows High filings unless the
  *  address asks for all or Low ones; ``materiality=high`` from older links means the same. */
 function readFilters(params: URLSearchParams): Filters {
   const from = params.get("from") ?? "";
@@ -320,72 +338,126 @@ function readFilters(params: URLSearchParams): Filters {
   };
 }
 
-/**
- * The Alerts page: SEC filings by default, or watchlist news with ``?view=news`` (ADR 0032). An open
- * filing (``/alerts/:accession``) always shows the filings view, whose list stays loaded under it.
- */
-export function AlertsPage() {
-  const [params, setParams] = useSearchParams();
-  const openMatch = useMatch("/alerts/:accessionNo");
-  const view: AlertsView = params.get("view") === "news" && !openMatch ? "news" : "filings";
-  // Switching keeps the company chips and drops the other view's filters and page.
-  const switchTo = useCallback(
-    (next: AlertsView) => {
-      setParams(
-        (current) => {
-          const kept = new URLSearchParams();
-          for (const ticker of current.getAll("ticker")) kept.append("ticker", ticker);
-          if (next === "news") kept.set("view", "news");
-          return kept;
-        },
-        { replace: true }
-      );
-    },
-    [setParams]
-  );
-  // Today's High news, on the switch, so it is seen from the filings view too (owner's choice, 2 Dec).
-  const [newsHighToday, setNewsHighToday] = useState(0);
+/** Alert detail became Filing detail: an older /alerts/<accession> address, from a bookmark or the
+ *  browser's history, opens the same filing at /filings/<accession> with its query kept. */
+export function OldAlertAddress() {
+  const { accessionNo = "" } = useParams();
+  const { search } = useLocation();
+  return <Navigate to={`/filings/${accessionNo}${search}`} replace />;
+}
+
+/** Filters only the Filings tab has: an older address with one of these and no ``view`` was a
+ *  Filings link from when Filings was the default, so it still opens Filings. */
+const FILINGS_ONLY = ["materiality", "form", "from", "to"];
+
+/** Which tab an address shows: Filings for an open filing, ``?view=filings`` or an older Filings
+ *  link; otherwise News, the default (``?view=news`` from older links included). */
+export function eventsView(params: URLSearchParams, filingOpen: boolean): EventsView {
+  if (filingOpen) return "filings";
+  const view = params.get("view");
+  if (view === "filings") return "filings";
+  if (view === "news") return "news";
+  return FILINGS_ONLY.some((key) => params.has(key)) ? "filings" : "news";
+}
+
+/** Today's High count for a tab, re-counted every minute: stories first seen, or filings accepted,
+ *  today in New York and High for a watchlist company. A failed count shows none. */
+function useHighToday(count: (today: string) => Promise<number>): number {
+  const [value, setValue] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    const count = () => {
-      listNews({
-        tickers: [],
-        scope: "about",
-        importance: "high",
-        seenSince: dayKey(new Date().toISOString(), US_EASTERN),
-        limit: 1,
-        offset: 0
-      })
-        .then((page) => {
-          if (!cancelled) setNewsHighToday(page.total);
+    const run = () => {
+      count(dayKey(new Date().toISOString(), US_EASTERN))
+        .then((total) => {
+          if (!cancelled) setValue(total);
         })
         .catch(() => undefined);
     };
-    count();
-    const timer = setInterval(count, POLL_LINE_REFRESH_MS);
+    run();
+    const timer = setInterval(run, POLL_LINE_REFRESH_MS);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [view]);
-  const viewSwitch = <ViewSwitch value={view} onChange={switchTo} newsHighToday={newsHighToday} />;
-  return view === "news" ? (
-    <NewsView viewSwitch={viewSwitch} />
-  ) : (
-    <FilingsView viewSwitch={viewSwitch} />
+  }, [count]);
+  return value;
+}
+
+const countNewsHigh = (today: string) =>
+  listNews({
+    tickers: [],
+    scope: "about",
+    importance: "high",
+    seenSince: today,
+    limit: 1,
+    offset: 0
+  }).then((page) => page.total);
+const countFilingsHigh = (today: string) =>
+  listFilings({
+    tickers: [],
+    formTypes: [],
+    materiality: "high",
+    acceptedFrom: today,
+    acceptedTo: today,
+    timeZone: US_EASTERN,
+    limit: 1,
+    offset: 0
+  }).then((page) => page.total);
+
+/**
+ * The Events page (DESIGN.md, Events): what happened to the watchlist companies, one source per tab.
+ * News, the default, lists watchlist news (ADR 0032); Filings (``?view=filings``) lists SEC filings.
+ * An open filing (``/filings/:accession``) always shows the Filings tab, whose list stays loaded
+ * under it.
+ */
+export function EventsPage() {
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const openMatch = useMatch("/filings/:accessionNo");
+  const narrow = useNarrow();
+  const view = eventsView(params, openMatch !== null);
+  // Switching keeps the companies and drops the other tab's filters and page. From an open filing,
+  // News closes it.
+  const switchTo = useCallback(
+    (next: EventsView) => {
+      const kept = new URLSearchParams();
+      for (const ticker of params.getAll("ticker")) kept.append("ticker", ticker);
+      if (next === "filings") kept.set("view", "filings");
+      if (openMatch) {
+        const query = kept.toString();
+        navigate(`/${query ? `?${query}` : ""}`);
+      } else {
+        setParams(kept, { replace: true });
+      }
+    },
+    [params, setParams, navigate, openMatch]
   );
+  const newsHighToday = useHighToday(countNewsHigh);
+  const filingsHighToday = useHighToday(countFilingsHigh);
+  const tabs = (
+    <EventTabs
+      value={view}
+      onChange={switchTo}
+      newsHighToday={newsHighToday}
+      filingsHighToday={filingsHighToday}
+      // A setting, not a filter: at the end of the tab strip, on the News tab only (under the
+      // filters on a phone).
+      extra={view === "news" && !narrow ? <NewsAlertsSwitch /> : undefined}
+    />
+  );
+  return view === "news" ? <NewsView tabs={tabs} /> : <FilingsView tabs={tabs} />;
 }
 
 /**
  * Every stored SEC filing, newest first, with its materiality and Slack delivery. Opening one slides
- * its detail in beside a narrow list (``/alerts/:accession``); the list stays loaded underneath, so
- * closing the detail is instant and keeps your place (DESIGN.md, Alerts).
+ * its detail in beside a narrow list (``/filings/:accession``); the list stays loaded underneath, so
+ * closing the detail is instant and keeps your place (DESIGN.md, Events and Filing detail).
  */
-function FilingsView({ viewSwitch }: { viewSwitch: ReactNode }) {
+function FilingsView({ tabs }: { tabs: ReactNode }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [params, setParams] = useSearchParams();
-  const openMatch = useMatch("/alerts/:accessionNo");
+  const openMatch = useMatch("/filings/:accessionNo");
   const openAccession = openMatch?.params.accessionNo ?? null;
   const narrow = useNarrow();
   const search = params.toString();
@@ -417,6 +489,8 @@ function FilingsView({ viewSwitch }: { viewSwitch: ReactNode }) {
             next.append(key, item);
           }
           if (key !== "page") next.delete("page");
+          // Named, so clearing an older link's last Filings-only filter doesn't flip to News.
+          next.set("view", "filings");
           return next;
         },
         { replace: true }
@@ -531,16 +605,17 @@ function FilingsView({ viewSwitch }: { viewSwitch: ReactNode }) {
   const open = useCallback(
     (accession: string) => {
       if (!openAccession) listScroll.current = window.scrollY;
-      navigate(`/alerts/${accession}${location.search}`, {
+      navigate(`/filings/${accession}${location.search}`, {
         replace: openAccession !== null,
         state: openAccession ? location.state : { fromList: true }
       });
     },
     [navigate, location.search, location.state, openAccession]
   );
+  // Opened from elsewhere (Slack, the Journal, a bookmark): close to the Filings tab, filters kept.
   const close = useCallback(() => {
     if ((location.state as { fromList?: boolean } | null)?.fromList) navigate(-1);
-    else navigate(`/${location.search}`, { replace: true });
+    else navigate(`/?${filingsQuery(location.search)}`, { replace: true });
   }, [navigate, location.search, location.state]);
 
   // Back on the full list, return to where it was scrolled.
@@ -682,28 +757,32 @@ function FilingsView({ viewSwitch }: { viewSwitch: ReactNode }) {
 
   const fullList = (
     <Space orientation="vertical" size={16} className={`w-full ${openAccession ? "!hidden" : ""}`}>
-      <CompanyChips
-        options={facets.tickers}
-        selected={tickers}
-        onChange={(value) => setFilter("ticker", value)}
-      />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Space size={8} wrap>
-          {viewSwitch}
-          <Segmented<MaterialityFilter>
-            value={materiality}
-            onChange={(value) => setFilter("materiality", value === "high" ? null : value)}
-            options={[
-              { value: "high", label: "High" },
-              { value: "low", label: "Low" },
-              { value: "all", label: "All" }
-            ]}
+      <div className="flex flex-wrap items-center gap-2">
+        <Space size={8} wrap className={narrow ? "w-full [&>.ant-space-item]:w-full" : undefined}>
+          <CompanySelect
+            options={facets.tickers}
+            selected={tickers}
+            onChange={(value) => setFilter("ticker", value)}
           />
+          <Space size={8}>
+            <FilterLabel>Materiality</FilterLabel>
+            <Segmented<MaterialityFilter>
+              aria-label="Materiality"
+              value={materiality}
+              onChange={(value) => setFilter("materiality", value === "high" ? null : value)}
+              options={[
+                { value: "high", label: "High" },
+                { value: "low", label: "Low" },
+                { value: "all", label: "All" }
+              ]}
+            />
+          </Space>
           <Select<string[]>
             mode="multiple"
             allowClear
+            aria-label="Forms"
             placeholder="All forms"
-            className="min-w-[200px]"
+            className="w-full sm:w-auto sm:min-w-[200px]"
             value={formTypes}
             onChange={(value) => setFilter("form", value)}
             options={facets.form_types.map((form) => ({ value: form, label: form }))}
@@ -727,6 +806,7 @@ function FilingsView({ viewSwitch }: { viewSwitch: ReactNode }) {
                     else next.delete(key);
                   }
                   next.delete("page");
+                  next.set("view", "filings");
                   return next;
                 },
                 { replace: true }
@@ -800,7 +880,7 @@ function FilingsView({ viewSwitch }: { viewSwitch: ReactNode }) {
               }}
             />
           )}
-          {total > FILINGS_PAGE_SIZE && (
+          {total > 0 && (
             <Pagination
               className="!mt-16 flex justify-end"
               size="small"
@@ -808,6 +888,7 @@ function FilingsView({ viewSwitch }: { viewSwitch: ReactNode }) {
               pageSize={FILINGS_PAGE_SIZE}
               total={total}
               showSizeChanger={false}
+              showTotal={rangeLabel}
               onChange={(next) => setFilter("page", next > 1 ? String(next) : null)}
             />
           )}
@@ -823,16 +904,18 @@ function FilingsView({ viewSwitch }: { viewSwitch: ReactNode }) {
   return (
     <Space orientation="vertical" size={16} className="w-full">
       <div className="flex flex-wrap items-center justify-between gap-8">
-        <PageTitle title="Alerts" count={filings.data?.total} />
+        <PageTitle title="Events" />
         {freshness}
       </div>
+
+      {!(openAccession && narrow) && tabs}
 
       {fullList}
 
       {openAccession && narrow && (
-        <section aria-label="Alert detail" className="sentinel-slide-in">
+        <section aria-label="Filing detail" className="sentinel-slide-in">
           <div className="mb-12">
-            <Typography.Link onClick={close}>← Alerts</Typography.Link>
+            <Typography.Link onClick={close}>← Events</Typography.Link>
           </div>
           {detail}
         </section>
@@ -850,7 +933,7 @@ function FilingsView({ viewSwitch }: { viewSwitch: ReactNode }) {
           )}
           <div className="flex min-h-0 flex-1 border-0 border-t border-solid border-border-default">
             <nav
-              aria-label="Alerts list"
+              aria-label="Filings list"
               className="w-[220px] shrink-0 overflow-y-auto border-0 border-r border-solid border-border-default"
             >
               {rows.map((row) =>
@@ -872,12 +955,15 @@ function FilingsView({ viewSwitch }: { viewSwitch: ReactNode }) {
               )}
               {total > 0 && (
                 <div className="px-8 py-8 text-secondary text-text-muted">
-                  {`${(page - 1) * FILINGS_PAGE_SIZE + 1}–${(page - 1) * FILINGS_PAGE_SIZE + items.length} of ${total.toLocaleString("en-US")}`}
+                  {rangeLabel(total, [
+                    (page - 1) * FILINGS_PAGE_SIZE + 1,
+                    (page - 1) * FILINGS_PAGE_SIZE + items.length
+                  ])}
                 </div>
               )}
             </nav>
             <section
-              aria-label="Alert detail"
+              aria-label="Filing detail"
               className="sentinel-slide-in min-w-0 flex-1 overflow-y-auto pl-24 pt-16"
             >
               {detail}

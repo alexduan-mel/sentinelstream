@@ -15,7 +15,7 @@ import {
 import type { TaskDefinition } from "../api/tasks";
 import { installDomStubs } from "../test/dom";
 import { clearDetailCache } from "./AlertDetail";
-import { AlertsPage, clearListCache } from "./AlertsPage";
+import { EventsPage, clearListCache } from "./EventsPage";
 import { clearNewsCache } from "./NewsView";
 
 function Where() {
@@ -28,13 +28,13 @@ function Where() {
   );
 }
 
-function renderPage(entry = "/?view=news") {
+function renderPage(entry = "/") {
   return render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
-        <Route element={<AlertsPage />}>
+        <Route element={<EventsPage />}>
           <Route path="/" element={null} />
-          <Route path="/alerts/:accessionNo" element={null} />
+          <Route path="/filings/:accessionNo" element={null} />
         </Route>
       </Routes>
       <Where />
@@ -88,13 +88,16 @@ const newsPoller: TaskDefinition = {
   last_run: null
 };
 
+let filingsHighToday = 0;
+
 let newsAlerts = {
   enabled: true,
   updated_at: null as string | null,
   updated_by: null as string | null
 };
 
-function mockApi(page: NewsPage = { items: [release, roundUp], total: 2 }) {
+function mockApi(page: NewsPage = { items: [release, roundUp], total: 2 }, highFilings = 0) {
+  filingsHighToday = highFilings;
   newsAlerts = { enabled: true, updated_at: null, updated_by: null };
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -109,7 +112,11 @@ function mockApi(page: NewsPage = { items: [release, roundUp], total: 2 }) {
     if (url === "/api/filings/facets")
       return json({ tickers: ["AMZN", "NBIS", "NVDA"], form_types: [] });
     if (url.startsWith("/api/news?")) return json(page);
-    if (url.startsWith("/api/filings?")) return json({ items: [], total: 0 });
+    // The Filings tab's count of today's High filings asks with accepted_from.
+    if (url.startsWith("/api/filings?"))
+      return json({ items: [], total: url.includes("accepted_from=") ? filingsHighToday : 0 });
+    if (url === "/api/instruments")
+      return json([{ symbol: "NBIS", name: "Nebius Group N.V.", role: "watchlist" }]);
     if (url === "/api/tasks") return json([newsPoller]);
     return new Response("{}", { status: 404 });
   });
@@ -208,19 +215,46 @@ describe("News view", () => {
     expect(within(historyRow).queryByText(/High|Medium|Low/)).toBeNull();
   });
 
-  it("switches between filings and news, keeping the chosen companies", async () => {
+  it("opens on News, and switches tabs keeping the chosen companies", async () => {
     const fetchMock = mockApi();
-    renderPage("/?ticker=NBIS&materiality=all");
+    renderPage("/?view=filings&ticker=NBIS&materiality=all");
 
     await screen.findByText("No filings match these filters");
-    fireEvent.click(await screen.findByRole("radio", { name: "News · 2 High" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "News · 2 High today" }));
 
     await screen.findByRole("link", { name: release.headline });
-    expect(screen.getByTestId("where").textContent).toBe("/?ticker=NBIS&view=news");
+    // News is the default, so the address leaves the view out.
+    expect(screen.getByTestId("where").textContent).toBe("/?ticker=NBIS");
     expect(lastNewsCall(fetchMock)).toContain("ticker=NBIS");
 
-    fireEvent.click(screen.getByRole("radio", { name: "Filings" }));
-    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/?ticker=NBIS"));
+    fireEvent.click(screen.getByRole("tab", { name: "Filings" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("where").textContent).toBe("/?ticker=NBIS&view=filings")
+    );
+  });
+
+  it("opens News for the plain address and older news links, Filings for older filings links", async () => {
+    mockApi();
+    const { unmount } = renderPage("/");
+    expect(await screen.findByRole("tab", { name: /^News/, selected: true })).toBeTruthy();
+    unmount();
+
+    renderPage("/?view=news&ticker=NBIS");
+    expect(await screen.findByRole("tab", { name: /^News/, selected: true })).toBeTruthy();
+    cleanup();
+
+    renderPage("/?ticker=NBIS&materiality=all");
+    expect(await screen.findByRole("tab", { name: /^Filings/, selected: true })).toBeTruthy();
+  });
+
+  it("counts today's High filings on the Filings tab, in amber", async () => {
+    mockApi(undefined, 1);
+    renderPage();
+
+    const tab = await screen.findByRole("tab", { name: "Filings · 1 High today" });
+    expect(within(tab).getByText("· 1 High today").className).toContain("text-semantic-warning");
+    const news = screen.getByRole("tab", { name: "News · 2 High today" });
+    expect(within(news).getByText("· 2 High today").className).toContain("text-text-muted");
   });
 
   it("asks for all mentions when chosen, and says so when nothing matches", async () => {
@@ -231,11 +265,11 @@ describe("News view", () => {
     fireEvent.click(screen.getByRole("radio", { name: "All mentions" }));
 
     await waitFor(() => expect(lastNewsCall(fetchMock)).toContain("scope=all"));
-    expect(screen.getByTestId("where").textContent).toBe("/?view=news&scope=all");
+    expect(screen.getByTestId("where").textContent).toBe("/?scope=all");
     await screen.findByText("No news matches these filters");
   });
 
-  it("shows every story with All, and counts today's High news on the switch", async () => {
+  it("shows every story with All, and counts today's High news on its tab", async () => {
     const fetchMock = mockApi();
     renderPage();
 
@@ -243,12 +277,12 @@ describe("News view", () => {
     fireEvent.click(screen.getByRole("radio", { name: "All" }));
 
     await waitFor(() => expect(lastNewsCall(fetchMock)).not.toContain("importance"));
-    expect(screen.getByTestId("where").textContent).toBe("/?view=news&importance=all");
+    expect(screen.getByTestId("where").textContent).toBe("/?importance=all");
     const count = fetchMock.mock.calls
       .map(([input]) => String(input))
       .find((url) => url.includes("seen_since"));
     expect(count).toMatch(/importance=high&seen_since=\d{4}-\d{2}-\d{2}&limit=1/);
-    expect(screen.getByRole("radio", { name: "News · 2 High" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "News · 2 High today" })).toBeTruthy();
   });
 
   it("switches Slack news alerts off, saying since when and that filings still go", async () => {
@@ -270,7 +304,7 @@ describe("News view", () => {
 
   it("shows filings, not news, when a filing is open", async () => {
     const fetchMock = mockApi();
-    renderPage("/alerts/0001045810-26-000001?view=news");
+    renderPage("/filings/0001045810-26-000001?view=news");
 
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(0));
     expect(newsCalls(fetchMock)).toEqual([]);

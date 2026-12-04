@@ -112,7 +112,7 @@ export function LogDecisionPage() {
   }, [action, symbol, open, loaded]);
 
   const back = alertParam ? (
-    <Link to={`/alerts/${alertParam}`}>← Alert</Link>
+    <Link to={`/filings/${alertParam}`}>← Filing</Link>
   ) : (
     <Link to="/journal">← Journal</Link>
   );
@@ -199,7 +199,7 @@ export function LogDecisionPage() {
               <Muted>{`This alert is not for ${symbol}, so the entry won't be linked to it`}</Muted>
             ) : linkAlert ? (
               <Space size={8} wrap>
-                <Link to={`/alerts/${filing.accession_no}`}>
+                <Link to={`/filings/${filing.accession_no}`}>
                   {[formLabel(filing.form_type), ...filing.items.map(itemLabel)].join(" · ")}
                 </Link>
                 <Muted>
@@ -313,7 +313,7 @@ export function LogDecisionPage() {
             <Button type="primary" loading={saving} onClick={() => void submit()}>
               Log decision
             </Button>
-            <Link to={alertParam ? `/alerts/${alertParam}` : "/journal"}>
+            <Link to={alertParam ? `/filings/${alertParam}` : "/journal"}>
               <Button>Cancel</Button>
             </Link>
           </Space>

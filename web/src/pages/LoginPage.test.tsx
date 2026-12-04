@@ -99,7 +99,7 @@ describe("LoginPage", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   }, 10_000);
 
-  it("goes to the Alerts page after signing in", async () => {
+  it("goes to the Events page after signing in", async () => {
     const fetchMock = mockApi([{ status: 200, body: { id: 1, username: "admin", role: "admin" } }]);
     renderLogin();
 

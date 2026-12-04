@@ -133,7 +133,7 @@ const VARIANTS: { label: string; value: BaseRateVariant; help: string }[] = [
 ];
 
 /**
- * DESIGN.md, Alert detail (M2): what followed past filings like this one. Shown for high filings only.
+ * DESIGN.md, Filing detail (M2): what followed past filings like this one. Shown for high filings only.
  * History, not a forecast: the text never says what to do (ground rule 7).
  */
 export function BaseRateSection({ rates }: { rates: BaseRate[] }) {

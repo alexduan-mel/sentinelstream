@@ -187,7 +187,7 @@ def _item_line(item: DigestItem, *, with_delivery: bool) -> str:
 def _capped(lines: list[str]) -> list[str]:
     if len(lines) <= DIGEST_LINES:
         return lines
-    return [*lines[:DIGEST_LINES], f"_and {len(lines) - DIGEST_LINES} more on the Alerts page_"]
+    return [*lines[:DIGEST_LINES], f"_and {len(lines) - DIGEST_LINES} more on the Events page_"]
 
 
 def format_digest(digest: Digest) -> str:
@@ -225,7 +225,7 @@ def format_digest(digest: Digest) -> str:
         shown = " · ".join(counts[:DIGEST_LINES])
         if len(counts) > DIGEST_LINES:
             shown += f" · and {len(counts) - DIGEST_LINES} more"
-        lines += ["", "*Other new filings* (counted only; listed on the Alerts page)", shown]
+        lines += ["", "*Other new filings* (counted only; listed on the Events page, under Filings)", shown]
     if digest.news_high:
         lines += [
             "",
@@ -240,7 +240,7 @@ def format_digest(digest: Digest) -> str:
         ]
     if digest.news_counts:
         counted = " · ".join(_news_count(c) for c in digest.news_counts[:DIGEST_LINES])
-        lines += ["", "*Other news about the companies* (counted only; on the Alerts page under News)", counted]
+        lines += ["", "*Other news about the companies* (counted only; on the Events page, under News)", counted]
 
     lines += ["", _health(digest.polls)]
     polls = digest.polls
@@ -257,7 +257,7 @@ def format_digest(digest: Digest) -> str:
         failed = ", ".join(f"{_escape(task)} ({count})" for task, count in sorted(polls.failed_tasks.items()))
         lines.append(f"*Other jobs that failed:* {failed}")
     if digest.news_polls is not None:
-        lines.append("_News alerts can be switched off in the app: Alerts › News._")
+        lines.append("_News alerts can be switched off in the app: Events › News._")
     return "\n".join(lines)
 
 

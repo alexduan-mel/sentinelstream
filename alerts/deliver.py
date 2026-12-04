@@ -108,7 +108,7 @@ def _pending(conn: Connection, channel: str) -> list[Alert]:
             JOIN filing_issuers l
               ON l.accession_no = d.accession_no AND l.materiality = 'high' AND NOT l.is_backfill
             LEFT JOIN LATERAL (
-                -- The same ticker the Alerts page shows: an active watchlist symbol first.
+                -- The same ticker the Events page shows: an active watchlist symbol first.
                 SELECT symbol FROM instruments i
                 WHERE i.cik = l.cik
                 ORDER BY (i.active AND i.role = 'watchlist') DESC, i.symbol

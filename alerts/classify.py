@@ -2,7 +2,7 @@
 
 Runs inside ``ingest_sec_filings`` right after new filings are stored, so a high filing is known
 within the same poll. Every link that is news (``is_backfill = FALSE``) is classified on every run.
-History is classified too, so the Alerts page shows a level for every row, but its Form 4s need one
+History is classified too, so the Events page shows a level for every row, but its Form 4s need one
 SEC request each, so at most ``BACKFILL_FORM4_PER_RUN`` of them are fetched per run.
 
 A Form 4 whose XML cannot be fetched is left unclassified and retried next run. One whose XML is

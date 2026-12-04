@@ -9,7 +9,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 
 import { installDomStubs } from "../test/dom";
 import { clearDetailCache } from "./AlertDetail";
-import { AlertsPage, clearListCache } from "./AlertsPage";
+import { EventsPage, OldAlertAddress, clearListCache } from "./EventsPage";
 
 /** Shows the current address. */
 function Where() {
@@ -23,14 +23,15 @@ function Where() {
 }
 
 /** The page inside a router, set up as the app does: one page for the list and an open filing. */
-function renderPage(entry = "/") {
+function renderPage(entry = "/?view=filings") {
   return render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
-        <Route element={<AlertsPage />}>
+        <Route element={<EventsPage />}>
           <Route path="/" element={null} />
-          <Route path="/alerts/:accessionNo" element={null} />
+          <Route path="/filings/:accessionNo" element={null} />
         </Route>
+        <Route path="/alerts/:accessionNo" element={<OldAlertAddress />} />
         <Route path="/elsewhere" element={<div>elsewhere</div>} />
       </Routes>
       <Where />
@@ -126,6 +127,11 @@ function detailOf(filing: Filing): FilingDetail {
   };
 }
 
+/** A request for the Filings list itself, not the tab's "High today" count. */
+function isListCall(url: string): boolean {
+  return url.startsWith("/api/filings?") && !url.includes("accepted_from=");
+}
+
 function mockApi(
   page: { items: Filing[]; total: number } = { items: [form4, earnings], total: 2 }
 ) {
@@ -136,6 +142,12 @@ function mockApi(
       return json({ tickers: ["AMZN", "NVDA"], form_types: ["4", "8-K"] });
     if (url.startsWith("/api/filings?")) return json(page);
     if (url === "/api/tasks") return json([poller]);
+    if (url === "/api/instruments")
+      return json([
+        { symbol: "AMZN", name: "Amazon.com Inc", role: "watchlist" },
+        { symbol: "NVDA", name: "NVIDIA Corp", role: "watchlist" }
+      ]);
+    if (url.startsWith("/api/news?")) return json({ items: [], total: 0 });
     const detail = url.match(/^\/api\/filings\/(.+)$/);
     if (detail) {
       const filing = page.items.find((f) => f.accession_no === decodeURIComponent(detail[1]));
@@ -197,20 +209,20 @@ describe("filings helpers", () => {
     expect(pollLine(undefined, now)).toBeNull();
   });
 
-  it("highlights Alerts on / and on alert detail pages", () => {
+  it("highlights Events on / and on filing detail pages", () => {
     expect(activeNavKey("/")).toBe("/");
-    expect(activeNavKey("/alerts/0001045810-26-000001")).toBe("/");
+    expect(activeNavKey("/filings/0001045810-26-000001")).toBe("/");
     expect(activeNavKey("/tasks")).toBe("/tasks");
     expect(activeNavKey("/tasksx")).toBe("");
   });
 
-  it("goes back to the full list when the Alerts tab is clicked with a filing open", () => {
-    const open = "/alerts/0001045810-26-000001";
+  it("goes back to the Filings tab when the Events tab is clicked with a filing open", () => {
+    const open = "/filings/0001045810-26-000001";
     expect(navTarget("/", open, "?materiality=high")).toEqual({
-      to: "/?materiality=high",
+      to: "/?materiality=high&view=filings",
       replace: true
     });
-    expect(navTarget("/", open, "")).toEqual({ to: "/", replace: true });
+    expect(navTarget("/", open, "")).toEqual({ to: "/?view=filings", replace: true });
     expect(navTarget("/", open, "?materiality=high", true)).toBe(-1);
     expect(navTarget("/", "/", "?materiality=high")).toBeNull();
     expect(navTarget("/watchlist", "/watchlist/NVDA", "")).toEqual({
@@ -225,7 +237,7 @@ describe("filings helpers", () => {
   });
 });
 
-describe("AlertsPage", () => {
+describe("EventsPage", () => {
   it("lists filings with ticker, form, 8-K items and an SEC link", async () => {
     mockApi();
     renderPage();
@@ -242,7 +254,8 @@ describe("AlertsPage", () => {
 
     const form4Row = screen.getByText("AMZN", { selector: "td" }).closest("tr") as HTMLElement;
     expect(within(form4Row).queryByText(/^Item/)).toBeNull();
-    expect(screen.getByRole("heading", { name: "Alerts · 2" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Events" })).toBeTruthy();
+    expect(screen.getByText("1–2 of 2")).toBeTruthy();
   });
 
   it("shows every issuer a shared filing is listed under, and a dash when none is known", async () => {
@@ -396,9 +409,9 @@ describe("AlertsPage", () => {
     fireEvent.click(await screen.findByRole("link", { name: "Details of 0001045810-26-000001" }));
     expect(await screen.findByRole("heading", { name: "NVDA · 8-K" })).toBeTruthy();
     expect(screen.getByTestId("where").textContent).toBe(
-      "/alerts/0001045810-26-000001?materiality=high&ticker=NVDA"
+      "/filings/0001045810-26-000001?materiality=high&ticker=NVDA"
     );
-    const list = screen.getByRole("navigation", { name: "Alerts list" });
+    const list = screen.getByRole("navigation", { name: "Filings list" });
     const current = within(list).getByRole("button", { current: true });
     expect(current.textContent).toContain("NVDA · 8-K"); // formLabel keeps 8-K as is
     expect(screen.getByText("Filtered: NVDA · High")).toBeTruthy();
@@ -408,18 +421,18 @@ describe("AlertsPage", () => {
     const fetchMock = mockApi();
     renderPage();
     const listCalls = () =>
-      fetchMock.mock.calls.filter(([input]) => String(input).startsWith("/api/filings?")).length;
+      fetchMock.mock.calls.filter(([input]) => isListCall(String(input))).length;
 
     fireEvent.click(await screen.findByText("NVDA", { selector: "td" }));
     expect(await screen.findByRole("heading", { name: "NVDA · 8-K" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/"));
-    expect(screen.queryByRole("navigation", { name: "Alerts list" })).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/?view=filings"));
+    expect(screen.queryByRole("navigation", { name: "Filings list" })).toBeNull();
 
     fireEvent.click(screen.getByText("NVDA", { selector: "td" }));
     await screen.findByRole("heading", { name: "NVDA · 8-K" });
     fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/"));
+    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/?view=filings"));
     expect(listCalls()).toBe(1);
   });
 
@@ -445,7 +458,7 @@ describe("AlertsPage", () => {
 
     // Stepping replaced the address each time, so one Esc (Back) returns to the list.
     fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/"));
+    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/?view=filings"));
   });
 
   it("leaves the arrow keys alone while a filter is being typed in", async () => {
@@ -461,13 +474,24 @@ describe("AlertsPage", () => {
     input.remove();
   });
 
+  it("sends an older /alerts/ address to the same filing at /filings/, query kept", async () => {
+    mockApi();
+    renderPage("/alerts/0001045810-26-000001?materiality=all");
+
+    expect(await screen.findByRole("heading", { name: "NVDA · 8-K" })).toBeTruthy();
+    expect(screen.getByTestId("where").textContent).toBe(
+      "/filings/0001045810-26-000001?materiality=all"
+    );
+    expect(screen.getByRole("tab", { name: /^Filings/, selected: true })).toBeTruthy();
+  });
+
   it("opens a link to a filing straight in the pane, and closing it shows the list", async () => {
     mockApi();
-    renderPage("/alerts/0001045810-26-000001");
+    renderPage("/filings/0001045810-26-000001");
 
     expect(await screen.findByRole("heading", { name: "NVDA · 8-K" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/"));
+    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/?view=filings"));
     expect(await screen.findByText("AMZN", { selector: "td" })).toBeTruthy();
   });
 
@@ -480,7 +504,7 @@ describe("AlertsPage", () => {
     renderPage();
     expect(screen.getByText("NVDA", { selector: "td" })).toBeTruthy(); // at once, from memory
     const listCalls = () =>
-      fetchMock.mock.calls.filter(([input]) => String(input).startsWith("/api/filings?")).length;
+      fetchMock.mock.calls.filter(([input]) => isListCall(String(input))).length;
     expect(listCalls()).toBe(1);
 
     fireEvent.click(screen.getByRole("button", { name: /Refresh/ }));
@@ -514,12 +538,11 @@ describe("AlertsPage", () => {
 
   it("reads its filters from the address and writes changes back to it, starting again at page 1", async () => {
     const fetchMock = mockApi();
+    // An older Filings link, from when Filings was the default: no view, but a Filings filter.
     renderPage("/?materiality=high&ticker=NVDA&page=2");
 
     await waitFor(() => {
-      const query = fetchMock.mock.calls
-        .map(([input]) => String(input))
-        .find((url) => url.startsWith("/api/filings?"));
+      const query = fetchMock.mock.calls.map(([input]) => String(input)).find(isListCall);
       expect(query).toContain("materiality=high");
       expect(query).toContain("ticker=NVDA");
       expect(query).toContain("offset=50"); // page 2
@@ -528,14 +551,22 @@ describe("AlertsPage", () => {
 
     fireEvent.click(screen.getByRole("radio", { name: "Low" }));
     await waitFor(() =>
-      expect(screen.getByTestId("where").textContent).toBe("/?ticker=NVDA&materiality=low")
+      expect(screen.getByTestId("where").textContent).toBe(
+        "/?ticker=NVDA&materiality=low&view=filings"
+      )
     );
     fireEvent.click(screen.getByRole("radio", { name: "All" }));
     await waitFor(() =>
-      expect(screen.getByTestId("where").textContent).toBe("/?ticker=NVDA&materiality=all")
+      expect(screen.getByTestId("where").textContent).toBe(
+        "/?ticker=NVDA&view=filings&materiality=all"
+      )
     );
     fireEvent.click(screen.getByRole("radio", { name: "High" }));
-    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/?ticker=NVDA"));
+    // Back to High drops the last Filings filter; the address names the tab, so it stays on Filings.
+    await waitFor(() =>
+      expect(screen.getByTestId("where").textContent).toBe("/?ticker=NVDA&view=filings")
+    );
+    expect(screen.getByRole("tab", { name: /Filings/, selected: true })).toBeTruthy();
   });
 
   it("opens a filing from its row, but not from its SEC link", async () => {
@@ -544,7 +575,7 @@ describe("AlertsPage", () => {
 
     const link = await screen.findByRole("link", { name: /0001045810-26-000001 on SEC EDGAR/ });
     fireEvent.click(link);
-    expect(screen.getByTestId("where").textContent).toBe("/");
+    expect(screen.getByTestId("where").textContent).toBe("/?view=filings");
 
     fireEvent.click(screen.getByText("NVDA", { selector: "td" }));
     expect(await screen.findByRole("heading", { name: "NVDA · 8-K" })).toBeTruthy();
@@ -556,47 +587,45 @@ describe("AlertsPage", () => {
     const lastQuery = () =>
       fetchMock.mock.calls
         .map(([input]) => String(input))
-        .filter((url) => url.startsWith("/api/filings?"))
+        .filter(isListCall)
         .pop();
 
     await screen.findByText("NVDA", { selector: "td" });
     expect(lastQuery()).toContain("materiality=high");
     expect((screen.getByRole("radio", { name: "High" }) as HTMLInputElement).checked).toBe(true);
-    expect(screen.getByTestId("where").textContent).toBe("/");
+    expect(screen.getByTestId("where").textContent).toBe("/?view=filings");
 
     fireEvent.click(screen.getByRole("radio", { name: "All" }));
     await waitFor(() => expect(lastQuery()).not.toContain("materiality="));
   });
 
-  it("narrows to a company with one click on its chip, and back with All companies", async () => {
+  it("narrows to companies picked in the select, found by ticker or name", async () => {
     mockApi();
     renderPage();
-    const chips = await screen.findByRole("group", { name: "Companies" });
-    const chip = (name: string) => within(chips).getByRole("button", { name });
-    await waitFor(() => expect(chip("NVDA")).toBeTruthy());
-    expect(chip("All companies").getAttribute("aria-pressed")).toBe("true");
+    await screen.findByText("NVDA", { selector: "td" });
+    const select = screen.getByRole("combobox", { name: "Companies" });
 
-    fireEvent.click(chip("NVDA"));
-    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/?ticker=NVDA"));
-    expect(chip("NVDA").getAttribute("aria-pressed")).toBe("true");
-    expect(chip("All companies").getAttribute("aria-pressed")).toBe("false");
-
-    fireEvent.click(chip("AMZN"));
+    fireEvent.mouseDown(select);
+    fireEvent.click(await screen.findByText("NVDA · NVIDIA Corp"));
     await waitFor(() =>
-      expect(screen.getByTestId("where").textContent).toBe("/?ticker=NVDA&ticker=AMZN")
+      expect(screen.getByTestId("where").textContent).toBe("/?view=filings&ticker=NVDA")
     );
-    fireEvent.click(chip("NVDA"));
-    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/?ticker=AMZN"));
-    fireEvent.click(chip("All companies"));
-    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/"));
+
+    // Searching by name finds AMZN.
+    fireEvent.change(select, { target: { value: "amazon" } });
+    fireEvent.click(await screen.findByText("AMZN · Amazon.com Inc"));
+    await waitFor(() =>
+      expect(screen.getByTestId("where").textContent).toBe("/?view=filings&ticker=NVDA&ticker=AMZN")
+    );
   });
 
-  it("keeps a chip for a ticker in the address that is no longer on the watchlist", async () => {
+  it("keeps a ticker in the address that is no longer on the watchlist, so it can be removed", async () => {
     mockApi();
-    renderPage("/?ticker=MSFT");
-    const chips = await screen.findByRole("group", { name: "Companies" });
-    const msft = await within(chips).findByRole("button", { name: "MSFT" });
-    expect(msft.getAttribute("aria-pressed")).toBe("true");
+    renderPage("/?view=filings&ticker=MSFT");
+    await screen.findByText("NVDA", { selector: "td" });
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Companies" }));
+    const msft = await screen.findByRole("option", { name: "MSFT" });
+    expect(msft.getAttribute("aria-selected")).toBe("true");
   });
 
   it("starts each day with a heading and shows clock times under it", async () => {
@@ -611,7 +640,7 @@ describe("AlertsPage", () => {
     expect(within(nvda).getByText("16:05 ET")).toBeTruthy();
     // A heading row is not a filing: clicking it opens nothing.
     fireEvent.click(headings[0]);
-    expect(screen.getByTestId("where").textContent).toBe("/");
+    expect(screen.getByTestId("where").textContent).toBe("/?view=filings");
   });
 
   it("pages below the table and keeps the page in the address", async () => {
@@ -622,7 +651,9 @@ describe("AlertsPage", () => {
     const pager = document.querySelector(".ant-pagination") as HTMLElement;
     expect(pager).toBeTruthy();
     fireEvent.click(within(pager).getByText("2"));
-    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/?page=2"));
+    await waitFor(() =>
+      expect(screen.getByTestId("where").textContent).toBe("/?view=filings&page=2")
+    );
   });
 
   it("shows a stack of rows instead of the table on a phone, and opens one when tapped", async () => {
@@ -650,7 +681,7 @@ describe("AlertsPage", () => {
 
       fireEvent.click(rows[1]);
       expect(await screen.findByRole("heading", { name: "NVDA · 8-K" })).toBeTruthy();
-      expect(screen.getByText("← Alerts")).toBeTruthy();
+      expect(screen.getByText("← Events")).toBeTruthy();
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
     }

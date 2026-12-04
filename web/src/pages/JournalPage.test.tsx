@@ -181,7 +181,7 @@ describe("JournalPage", () => {
     expect(within(row).getByText("Corrected")).toBeTruthy();
     expect(within(row).getByText("Nov 20, 2026 · $185.25 · 12.5 sh")).toBeTruthy();
     expect(within(row).getByRole("link", { name: "8-K · Nov 19, 2026" }).getAttribute("href")).toBe(
-      `/alerts/${EARNINGS}`
+      `/filings/${EARNINGS}`
     );
     expect(within(row).getByRole("link", { name: "NVDA" }).getAttribute("href")).toBe(
       "/watchlist/NVDA"
@@ -286,8 +286,8 @@ describe("LogDecisionPage", () => {
         name: "8-K · Item 2.02 · Results of Operations and Financial Condition"
       })
     ).toBeTruthy();
-    expect(screen.getByRole("link", { name: "← Alert" }).getAttribute("href")).toBe(
-      `/alerts/${EARNINGS}`
+    expect(screen.getByRole("link", { name: "← Filing" }).getAttribute("href")).toBe(
+      `/filings/${EARNINGS}`
     );
     expect((screen.getByRole("radio", { name: "Opened" }) as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByRole("radio", { name: "Trimmed" }) as HTMLInputElement).disabled).toBe(

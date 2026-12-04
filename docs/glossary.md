@@ -230,14 +230,14 @@ A later filing correcting a figure the company reported before. The ticker page 
 ## Alerts
 
 ### Materiality
-How important a filing is under SentinelStream's rules: **High** (pushed to Slack) or **Low** (shown on the Alerts page only). High means an 8-K with item 1.01, 2.02, 4.02 or 5.02 from a domestic company, or a Form 4 open-market purchase.
+How important a filing is under SentinelStream's rules: **High** (pushed to Slack) or **Low** (shown on the Events page only). High means an 8-K with item 1.01, 2.02, 4.02 or 5.02 from a domestic company, or a Form 4 open-market purchase.
 
 **Example:** an 8-K announcing results (item 2.02) is High; one announcing an annual meeting date (item 8.01) is Low.
 
 **See also:** 8-K item; Transaction code; Alert
 
 ### Alert
-A filing on your watchlist, shown on the Alerts page. High alerts are also sent to Slack.
+A filing on your watchlist, shown on the Events page under Filings. High alerts are also sent to Slack.
 
 **See also:** Materiality; Pushed, Queued and Skipped
 
@@ -254,14 +254,14 @@ A filing or news story is **news** when the 5-minute check found it shortly afte
 **See also:** Backfill; Poller
 
 ### News story
-An article about a watchlist company, from Finnhub, shown in the News view of the Alerts page. Copies of one article carried by several outlets are grouped into one story, so it appears once with each outlet named. Different articles about the same event stay separate stories.
+An article about a watchlist company, from Finnhub, shown on the Events page under News. Copies of one article carried by several outlets are grouped into one story, so it appears once with each outlet named. Different articles about the same event stay separate stories.
 
 **Example:** Nebius's release carried by Yahoo and Benzinga is one story; "Nebius Jumps 8% on GPU Deal" is another.
 
 **See also:** About and Mentions; News and History
 
 ### About and Mentions
-How surely a news story is about a watchlist company, from where its name appears. **About**: the headline starts with the company's name, or the story names its ticker as $TICKER. **Mentions**: the headline names it, but something else is the subject. **In summary**: only the summary names it. The News view shows stories the company is about, unless you choose All mentions.
+How surely a news story is about a watchlist company, from where its name appears. **About**: the headline starts with the company's name, or the story names its ticker as $TICKER. **Mentions**: the headline names it, but something else is the subject. **In summary**: only the summary names it. The News tab shows stories the company is about, unless you choose All mentions.
 
 **Example:** "Amazon.com, Inc. Announces Proposed Offering…" is about AMZN; "Stock Market Today: Dow Up As Amazon Unveils Open AI Model" mentions it.
 
@@ -275,7 +275,7 @@ How much a news story matters for the company it is about: **High**, **Medium** 
 **See also:** News story; Materiality
 
 ### Slack news alerts
-Important news sent to Slack: a story Claude Haiku judged High for a watchlist company it is about, at most 3 per company each New York day, and only while the switch on the News view is on. A story that is more coverage of important news already seen for that company in the last 3 days (a follow-up) is not sent, and neither is one the keyword rules judged; both still show in the app and the digest. Each message is two lines: "News", the company and the headline, so it can't be taken for a filing; then the kind of event, what the headline leaves out, the quoted words when they aren't the headline itself, and when and where it was published. Turning the switch off stops the next message; turning it back on sends nothing that was skipped meanwhile. Filing alerts are not affected.
+Important news sent to Slack: a story Claude Haiku judged High for a watchlist company it is about, at most 3 per company each New York day, and only while the switch on the Events page's News tab is on. A story that is more coverage of important news already seen for that company in the last 3 days (a follow-up) is not sent, and neither is one the keyword rules judged; both still show in the app and the digest. Each message is two lines: "News", the company and the headline, so it can't be taken for a filing; then the kind of event, what the headline leaves out, the quoted words when they aren't the headline itself, and when and where it was published. Turning the switch off stops the next message; turning it back on sends nothing that was skipped meanwhile. Filing alerts are not affected.
 
 **See also:** Importance (news); News story; Alert
 

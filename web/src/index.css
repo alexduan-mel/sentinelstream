@@ -32,6 +32,16 @@ a {
   padding-block: 14px;
 }
 
+/* The Events page's News | Filings tabs: the top bar's underline, flush with the filters below. */
+.sentinel-event-tabs .ant-tabs-nav {
+  margin: 0;
+}
+
+.sentinel-event-tabs .ant-tabs-tab {
+  padding-block: 8px;
+  font-weight: 500;
+}
+
 .sentinel-tag {
   margin-inline-end: 0;
   font-size: 12px;
