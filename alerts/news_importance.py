@@ -10,7 +10,14 @@ structured answer (``Judgement``), then checked here (ground rule 6):
 
 When Claude can't judge (no ``ANTHROPIC_API_KEY``, an error or timeout, a refusal, an answer that
 fails the checks, or ``NEWS_SCORING_DAILY_LIMIT`` calls already made today in New York), the story is
-judged by keyword rules (:func:`rules_judgement`) and the row says why. Every row names its scorer and
+judged by keyword rules (:func:`rules_judgement`) and the row says why. Rules judgements are shown but
+never pushed to Slack.
+
+Prompt v2 (4 Dec 2026, after the first two days of alerts): Claude also sees the company's important
+news of the last 3 days and says whether the story is a **follow-up** of one of them (more coverage
+of the same development); follow-ups are not pushed. High is kept for things that happened or were
+confirmed, not reports of plans or explainers, and a company joining a widely covered industry or
+government initiative counts (``industry_initiative``). Every row names its scorer and
 version, so a new prompt or rule set can score stored stories again from their kept text.
 """
 
@@ -20,7 +27,7 @@ import logging
 import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -34,13 +41,15 @@ LOGGER = logging.getLogger(__name__)
 
 MODEL = "claude-haiku-5-5"
 # Raise when the prompt or the checks change, so recent stories are judged again.
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 RULES_VERSION = 1
 DEFAULT_DAILY_LIMIT = 500
 CALL_TIMEOUT = 15.0  # seconds
 SCORE_WITHIN = timedelta(days=2)  # a story first seen earlier than this is not judged
 MAX_REASON_CHARS = 200
 MAX_EVIDENCE_WORDS = 30
+FOLLOW_UP_WINDOW = timedelta(days=3)  # earlier important news shown to Claude
+EARLIER_STORIES = 8
 
 EventType = Literal[
     "results",
@@ -53,6 +62,7 @@ EventType = Literal[
     "product_launch",
     "legal_or_regulatory",
     "layoffs_or_restructuring",
+    "industry_initiative",
     "analyst_rating",
     "market_commentary",
     "other",
@@ -71,6 +81,7 @@ EVENT_LABELS = {
     "product_launch": "Product launch",
     "legal_or_regulatory": "Legal or regulatory",
     "layoffs_or_restructuring": "Layoffs or restructuring",
+    "industry_initiative": "Industry or government initiative",
     "analyst_rating": "Analyst rating",
     "market_commentary": "Market commentary",
     "other": "Other",
@@ -80,32 +91,49 @@ EVENT_LABELS = {
 class Judgement(BaseModel):
     """What Claude returns for one story."""
 
-    about_company: bool = Field(description="True only if the story is mainly about this company.")
+    about_company: bool = Field(
+        description="True if the story is mainly about this company, or this company is one of a few named "
+        "participants in a joint action."
+    )
     event_type: EventType
     importance: Importance
-    reason: str = Field(description="One plain sentence, at most 25 words, saying what happened.")
+    follow_up: bool = Field(
+        description="True if the story covers the same development as one of the earlier important stories listed."
+    )
+    reason: str = Field(description="At most 15 words adding what the headline leaves out; never repeat it.")
     evidence: str = Field(description="An exact quote, copied word for word from the headline or summary.")
 
 
 SYSTEM = """You judge how important a news story is for one company, for a long-term investor who \
 reads a few alerts a day and is new to finance.
 
-You receive the company, and the story's headline, summary and outlets. Answer:
-- about_company: true only if the story is mainly about this company, not one that just mentions it.
+You receive the company, the story's headline, summary and outlets, and the company's important news \
+of the last 3 days. Answer:
+- about_company: true if the story is mainly about this company, or this company is one of a few \
+named participants in a joint action (for example, several companies backing a government call). \
+False if it just mentions the company.
 - event_type: the kind of event.
 - importance:
-  - high: a development a long-term holder would want to know the same day: results or a change to \
-guidance; an acquisition or merger; a change of CEO, CFO or chair; a debt or share offering or other \
-large financing; a new or changed buyback or dividend; a major contract or partnership; legal or \
-regulatory action with real consequences; large layoffs or a restructuring; a launch that defines the \
-company's business.
-  - medium: other company-specific news, such as ordinary product launches or smaller partnerships.
+  - high: a development a long-term holder would want to know the same day, that has happened or that \
+the company or an official body confirmed: results or a change to guidance; an acquisition or merger; \
+a change of CEO, CFO or chair; a debt or share offering or other large financing; a new or changed \
+buyback or dividend; a major contract or partnership; legal or regulatory action with real \
+consequences; large layoffs or a restructuring; a launch that defines the company's business; the \
+company publicly joining or leading a widely covered industry or government initiative.
+  - medium: other company-specific news, such as ordinary product launches or smaller partnerships; \
+and reports that the company is considering, weighing or in talks about something, rumours, previews \
+and explainers, even about a high kind of event. Judge the event, not the share-price move: "X jumps \
+on a Y deal" is about the deal.
   - low: analyst ratings and price targets, stock price moves, opinion and "stocks to buy" pieces, \
 market round-ups, and stories mainly about other companies. These are never high.
-- reason: one plain sentence, at most 25 words, saying what happened. Describe; never say whether to \
-buy, sell or hold, and never call the stock cheap, expensive, good or bad.
-- evidence: copy, word for word, the shortest part of the headline or summary that shows the event \
-(at most 30 words). Copy it exactly; do not paraphrase."""
+- follow_up: true if the story covers the same development as one of the earlier important stories \
+listed: more coverage, reactions, details or analysis of it. False if it reports a new development, \
+such as a new decision, announcement, filing or official action, or if no earlier story is listed.
+- reason: at most 15 plain words adding what the headline leaves out; never repeat the headline. \
+Describe; never say whether to buy, sell or hold, and never call the stock cheap, expensive, good or bad.
+- evidence: copy, word for word, the shortest part of the headline (or, if the headline doesn't show \
+the event, the summary) that shows the event, at most 15 words. Copy it exactly, with the same \
+punctuation; do not paraphrase or join separate parts."""
 
 
 # --- checks and rules ------------------------------------------------------------------------------
@@ -118,6 +146,11 @@ def _normalise(text: str) -> str:
     return _SPACES.sub(" ", text.translate(_QUOTES)).strip()
 
 
+def quote_in(quote: str, text: str) -> bool:
+    """Whether ``quote`` appears in ``text``, ignoring case, spacing and curly quotes."""
+    return _normalise(quote).lower() in _normalise(text).lower()
+
+
 def check_judgement(judgement: Judgement, text: str) -> str | None:
     """Why the answer can't be kept, or None. ``text`` is the headline and summary Claude read."""
     evidence = _normalise(judgement.evidence)
@@ -125,7 +158,7 @@ def check_judgement(judgement: Judgement, text: str) -> str | None:
         return "no evidence quoted"
     if len(evidence.split()) > MAX_EVIDENCE_WORDS:
         return "the evidence quote is too long"
-    if evidence.lower() not in _normalise(text).lower():
+    if not quote_in(evidence, text):
         return "the evidence quote is not in the story"
     reason = judgement.reason.strip()
     if not reason or len(reason) > MAX_REASON_CHARS:
@@ -162,6 +195,7 @@ def rules_judgement(headline: str, outlet_count: int) -> Judgement:
                 about_company=True,
                 event_type=event_type,
                 importance=importance,
+                follow_up=False,
                 reason=f"The headline says {match.group(0).lower()!r}.",
                 evidence=match.group(0),
             )
@@ -170,6 +204,7 @@ def rules_judgement(headline: str, outlet_count: int) -> Judgement:
             about_company=True,
             event_type="other",
             importance="high",
+            follow_up=False,
             reason=f"{outlet_count} outlets carried the story.",
             evidence=headline,
         )
@@ -177,6 +212,7 @@ def rules_judgement(headline: str, outlet_count: int) -> Judgement:
         about_company=True,
         event_type="other",
         importance="low",
+        follow_up=False,
         reason="No event word in the headline.",
         evidence="",
     )
@@ -268,6 +304,8 @@ class DueStory:
     summary: str | None
     outlets: tuple[str, ...]
     published_at: datetime
+    # The company's important news of the last FOLLOW_UP_WINDOW published before this story, newest first.
+    earlier: tuple[str, ...] = ()
 
     @property
     def text(self) -> str:
@@ -280,12 +318,15 @@ class DueStory:
             f"Published: {self.published_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC\n"
             f"Outlets: {outlets}\n"
             f"Headline: {self.headline}\n"
-            f"Summary: {self.summary or '(none)'}"
+            f"Summary: {self.summary or '(none)'}\n\n"
+            f"Earlier important news about {self.company} (last 3 days):\n"
+            + ("\n".join(f"- {line}" for line in self.earlier) if self.earlier else "(none)")
         )
 
 
 def due_stories(conn: Connection, now: datetime, limit: int) -> list[DueStory]:
-    """Live stories about a company with no score from the current prompt or rules, newest first."""
+    """Live stories about a company with no score from the current prompt or rules: never-judged first,
+    then oldest first."""
     with conn.cursor() as cursor:
         cursor.execute(
             """
@@ -309,7 +350,10 @@ def due_stories(conn: Connection, now: datetime, limit: int) -> list[DueStory]:
                 WHERE sc.story_id = s.id AND sc.ticker = l.ticker
                   AND ((sc.scorer = 'claude' AND sc.version = %(prompt)s)
                        OR (sc.scorer = 'rules' AND sc.version = %(rules)s)))
-            ORDER BY s.first_published_at DESC, s.id DESC
+            -- New stories before ones judged by an older prompt; oldest first, so an earlier story is
+            -- judged before its follow-ups.
+            ORDER BY EXISTS (SELECT 1 FROM news_scores o WHERE o.story_id = s.id AND o.ticker = l.ticker),
+                     s.first_published_at, s.id
             LIMIT %(limit)s
             """,
             {"since": now - SCORE_WITHIN, "prompt": PROMPT_VERSION, "rules": RULES_VERSION, "limit": limit},
@@ -317,6 +361,38 @@ def due_stories(conn: Connection, now: datetime, limit: int) -> list[DueStory]:
         rows = cursor.fetchall()
     conn.commit()
     return [DueStory(r[0], r[1], r[2], r[3], r[4], tuple(r[5]), r[6]) for r in rows]
+
+
+def earlier_news(conn: Connection, story: DueStory) -> tuple[str, ...]:
+    """The company's important news published in the ``FOLLOW_UP_WINDOW`` before ``story``, newest first:
+    stories judged high for it (and not follow-ups) or sent to Slack. Read just before each call, so a
+    story judged earlier in the same run counts."""
+    with conn.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT to_char(e.first_published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') || ' UTC: ' || e.headline
+            FROM news_stories e
+            WHERE e.id <> %(story)s AND NOT e.is_backfill
+              AND e.first_published_at <= %(published)s AND e.first_published_at >= %(published)s - %(window)s
+              AND (EXISTS (SELECT 1 FROM news_current_scores c
+                           WHERE c.story_id = e.id AND c.ticker = %(ticker)s AND c.importance = 'high'
+                             AND c.about_company AND NOT COALESCE(c.follow_up, false))
+                   OR EXISTS (SELECT 1 FROM news_deliveries d
+                              WHERE d.story_id = e.id AND d.ticker = %(ticker)s AND d.status = 'delivered'))
+            ORDER BY e.first_published_at DESC, e.id DESC
+            LIMIT %(limit)s
+            """,
+            {
+                "story": story.story_id,
+                "ticker": story.ticker,
+                "published": story.published_at,
+                "window": FOLLOW_UP_WINDOW,
+                "limit": EARLIER_STORIES,
+            },
+        )
+        rows = cursor.fetchall()
+    conn.commit()
+    return tuple(row[0] for row in rows)
 
 
 def claude_calls_today(conn: Connection, now: datetime) -> int:
@@ -344,9 +420,9 @@ def _store(
         cursor.execute(
             """
             INSERT INTO news_scores (story_id, ticker, scorer, version, about_company, event_type, importance,
-                                     reason, evidence, fallback_reason, claude_called, model, request_id,
-                                     input_tokens, output_tokens, task_run_id)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                     follow_up, reason, evidence, fallback_reason, claude_called, model,
+                                     request_id, input_tokens, output_tokens, task_run_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (story_id, ticker, scorer, version) DO NOTHING
             """,
             (
@@ -357,6 +433,7 @@ def _store(
                 judgement.about_company,
                 judgement.event_type,
                 judgement.importance,
+                judgement.follow_up if scorer == "claude" else None,
                 judgement.reason.strip(),
                 judgement.evidence.strip() or None,
                 fallback_reason,
@@ -445,6 +522,7 @@ def score_news(
             fallback(story, f"daily limit: {limit} Claude scorings a day reached")
             continue
         called += 1
+        story = replace(story, earlier=earlier_news(conn, story))
         try:
             answer = scorer(story.prompt())
         except Exception as exc:  # noqa: BLE001 - any failure falls back to the rules, and says why

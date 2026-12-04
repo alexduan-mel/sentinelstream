@@ -31,6 +31,7 @@ def _judgement(**overrides) -> Judgement:
         "about_company": True,
         "event_type": "major_contract_or_partnership",
         "importance": "high",
+        "follow_up": False,
         "reason": "Nebius signed a multiyear GPU deal and widened its partner network.",
         "evidence": "Multiyear GPU Deal",
     }
@@ -265,3 +266,91 @@ def test_only_recent_stories_are_due(connect_app_db) -> None:
     seen_now = datetime.now(UTC)
     assert [story.headline for story in due_stories(conn, seen_now, 50)] == [JUMPS]
     assert due_stories(conn, seen_now + timedelta(days=3), 50) == []
+
+
+# --- prompt v2: follow-ups (4 Dec 2026) ----------------------------------------------------------------
+
+
+def _linked_story(conn, headline: str, *, minutes_ago: int, summary: str = "") -> int:
+    """A live story about NBIS (link 1.00), not yet judged."""
+    published = NOW - timedelta(minutes=minutes_ago)
+    with conn.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO news_stories (simhash, headline, first_published_at, first_seen_at, known_at, is_backfill) "
+            "VALUES (0, %s, %s, %s, %s, false) RETURNING id",
+            (headline, published, published + timedelta(minutes=2), published),
+        )
+        story_id = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO news_items (provider, provider_id, story_id, requested_symbols, headline, summary, outlet, "
+            "published_at, time_precision, first_seen_at, known_at, simhash, is_backfill) "
+            "VALUES ('finnhub', %s, %s, ARRAY['NBIS'], %s, %s, 'Yahoo', %s, 'second', %s, %s, 0, false)",
+            (f"t{story_id}", story_id, headline, summary, published, published + timedelta(minutes=2), published),
+        )
+        cursor.execute(
+            "INSERT INTO news_links (story_id, ticker, link_confidence, method, first_seen_at) "
+            "VALUES (%s, 'NBIS', 1.00, 'headline_start', %s)",
+            (story_id, published + timedelta(minutes=2)),
+        )
+    conn.commit()
+    return story_id
+
+
+class FollowUpScorer:
+    """High for every story; a follow-up when any earlier important news is listed."""
+
+    def __init__(self) -> None:
+        self.prompts: list[str] = []
+
+    def __call__(self, prompt: str) -> Answer:
+        self.prompts.append(prompt)
+        headline = prompt.split("Headline: ")[1].split("\n")[0]
+        earlier = prompt.split("(last 3 days):\n")[1]
+        return Answer(
+            judgement=_judgement(evidence=headline.split()[0], follow_up=earlier != "(none)"),
+            model=MODEL,
+        )
+
+
+def test_claude_sees_earlier_important_news_and_says_if_it_is_a_follow_up(connect_app_db) -> None:
+    from alerts.news_importance import score_news
+
+    conn = connect_app_db()
+    _watch(conn, "NBIS")
+    first = _linked_story(conn, "Nebius signs a $3 billion deal with Snowflake", minutes_ago=90)
+    second = _linked_story(conn, "Nebius shares soar on the Snowflake deal", minutes_ago=30)
+    _linked_story(conn, "Nebius deal from last week", minutes_ago=5 * 24 * 60)  # too old to be judged or listed
+    scorer = FollowUpScorer()
+
+    stats = score_news(conn, now=NOW, time_left=lambda: 30.0, make_scorer=lambda: scorer, daily_limit=10)
+
+    # Oldest first, so the deal is judged before the story about it, within the same run.
+    assert stats.claude == 2
+    assert "Headline: Nebius signs a $3 billion deal with Snowflake" in scorer.prompts[0]
+    assert scorer.prompts[0].endswith("Earlier important news about Nebius (last 3 days):\n(none)")
+    assert scorer.prompts[1].endswith(
+        "Earlier important news about Nebius (last 3 days):\n- 2026-12-01 20:30 UTC: Nebius signs a $3 billion deal "
+        "with Snowflake"
+    )
+    assert _rows(conn, "SELECT story_id, follow_up FROM news_scores ORDER BY story_id") == [
+        (first, False),
+        (second, True),
+    ]
+
+
+def test_a_new_prompt_judges_recent_stories_again_after_new_ones(connect_app_db) -> None:
+    from alerts.news_importance import PROMPT_VERSION, due_stories
+
+    conn = connect_app_db()
+    _watch(conn, "NBIS")
+    judged = _linked_story(conn, "Nebius story judged by the old prompt", minutes_ago=60)
+    new = _linked_story(conn, "Nebius story never judged", minutes_ago=120)
+    with conn.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO news_scores (story_id, ticker, scorer, version, about_company, event_type, importance, "
+            "reason) VALUES (%s, 'NBIS', 'claude', %s, true, 'other', 'high', 'Old prompt.')",
+            (judged, PROMPT_VERSION - 1),
+        )
+    conn.commit()
+
+    assert [story.story_id for story in due_stories(conn, NOW, 10)] == [new, judged]

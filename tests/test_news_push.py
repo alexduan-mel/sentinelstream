@@ -14,8 +14,17 @@ from tests.test_news import _rows
 NOW = datetime(2026, 12, 2, 15, 0, tzinfo=UTC)  # 10:00 in New York
 
 
-def _story(conn, headline: str, *, minutes_ago: int = 10, ticker: str = "NBIS", importance: str = "high") -> int:
-    """A live story about ``ticker``, judged by Claude."""
+def _story(
+    conn,
+    headline: str,
+    *,
+    minutes_ago: int = 10,
+    ticker: str = "NBIS",
+    importance: str = "high",
+    scorer: str = "claude",
+    follow_up: bool | None = False,
+) -> int:
+    """A live story about ``ticker``, judged by Claude (or the rules)."""
     published = NOW - timedelta(minutes=minutes_ago)
     with conn.cursor() as cursor:
         cursor.execute(
@@ -33,9 +42,9 @@ def _story(conn, headline: str, *, minutes_ago: int = 10, ticker: str = "NBIS", 
         )
         cursor.execute(
             "INSERT INTO news_scores (story_id, ticker, scorer, version, about_company, event_type, importance, "
-            "reason, evidence, claude_called) VALUES (%s, %s, 'claude', 1, true, 'debt_or_share_offering', %s, "
-            "'Nebius proposed a convertible notes offering.', %s, true)",
-            (story_id, ticker, importance, headline.split()[0]),
+            "follow_up, reason, evidence, claude_called) VALUES (%s, %s, %s, 2, true, 'debt_or_share_offering', %s, "
+            "%s, 'Nebius proposed a convertible notes offering.', %s, true)",
+            (story_id, ticker, scorer, importance, follow_up, headline.split()[0]),
         )
     conn.commit()
     return story_id
@@ -74,31 +83,46 @@ def test_a_high_story_is_sent_once(connect_app_db, notifier) -> None:
     assert _deliveries(conn) == [("Nebius announces $4.5 billion convertible notes offering", "delivered", None)]
 
 
-def test_the_message_says_it_is_news_and_why(notifier) -> None:
+def _alert(**overrides) -> NewsAlert:
     published = datetime(2026, 12, 1, 12, 1, tzinfo=UTC)
-    text = format_news(
-        NewsAlert(
-            story_id=1,
-            ticker="AMZN",
-            headline="Amazon.com, Inc. Announces Proposed Offering of $13 Billion <Notes>",
-            url="https://finnhub.io/api/news?id=7",
-            outlets=("Benzinga", "Yahoo"),
-            published_at=published,
-            first_seen_at=published + timedelta(minutes=4),
-            event="Debt or share offering",
-            reason="Amazon proposed a $13 billion convertible notes offering.",
-            evidence="Proposed Offering of $13 Billion",
-            judged_by="Claude Haiku",
-        )
-    )
-    assert text.splitlines() == [
+    values = {
+        "story_id": 1,
+        "ticker": "AMZN",
+        "headline": "Amazon.com, Inc. Announces Proposed Offering of $13 Billion <Notes>",
+        "url": "https://finnhub.io/api/news?id=7",
+        "outlets": ("Benzinga", "Yahoo"),
+        "published_at": published,
+        "first_seen_at": published + timedelta(minutes=4),
+        "event": "Debt or share offering",
+        "reason": "Convertible notes, the company's first since 2001.",
+        "evidence": "Proposed Offering of $13 Billion",
+        "judged_by": "Claude Haiku",
+    }
+    return NewsAlert(**{**values, **overrides})
+
+
+def test_the_message_is_two_lines_and_says_it_is_news(notifier) -> None:
+    # The quote is part of the headline, so the headline is the evidence and the quote isn't repeated.
+    assert format_news(_alert()).splitlines() == [
         "*News · AMZN* · <https://finnhub.io/api/news?id=7|Amazon.com, Inc. Announces Proposed Offering of $13 "
         "Billion &lt;Notes&gt;>",
-        "Debt or share offering: Amazon proposed a $13 billion convertible notes offering.",
-        "_“Proposed Offering of $13 Billion” · judged by Claude Haiku_",
-        "Published 07:01 ET · seen 07:05 ET · Benzinga + Yahoo",
-        "_News alerts can be switched off in the app: Alerts › News._",
+        "Debt or share offering · Convertible notes, the company's first since 2001 · 07:01 ET, Benzinga + Yahoo",
     ]
+
+
+def test_a_quote_from_the_summary_is_shown_and_cut_at_15_words(notifier) -> None:
+    long_quote = (
+        "Amazon said the notes will be its first convertible bonds since the dot-com era, "
+        "with proceeds for data centres"
+    )
+    short = format_news(_alert(evidence="its first convertible bonds since 2001", outlets=()))
+    cut = format_news(_alert(evidence=long_quote))
+
+    assert short.splitlines()[1] == (
+        "Debt or share offering · Convertible notes, the company's first since 2001 · "
+        "“its first convertible bonds since 2001” · 07:01 ET"
+    )
+    assert "“Amazon said the notes will be its first convertible bonds since the dot-com era, with…”" in cut
 
 
 def test_switched_off_news_is_skipped_and_never_sent_later(connect_app_db, notifier) -> None:
@@ -144,6 +168,38 @@ def test_at_most_three_a_company_each_new_york_day(connect_app_db, notifier) -> 
     assert stats.delivered == DAILY_CAP + 1  # three for NBIS, one for AMZN
     assert stats.skip_reasons == {"daily_cap": 1}
     assert _deliveries(conn)[DAILY_CAP][1:] == ("skipped", "NBIS already had 3 news alerts that day")
+
+
+def test_follow_ups_and_rules_judgements_are_not_pushed(connect_app_db, notifier) -> None:
+    conn = connect_app_db()
+    _story(conn, "Nebius prices its convertible notes", minutes_ago=30, follow_up=True)
+    _story(conn, "Nebius and Tesla race to strike merger deal", minutes_ago=20, scorer="rules", follow_up=None)
+
+    stats = _deliver(conn, notifier)
+
+    assert notifier.news == [] and stats.skip_reasons == {"follow_up": 1, "rules": 1}
+    assert [row[1:] for row in _deliveries(conn)] == [
+        ("skipped", "more on news already seen in the last 3 days"),
+        ("skipped", "judged by keyword rules, which never send alerts"),
+    ]
+
+
+def test_a_newer_lower_score_wins(connect_app_db, notifier) -> None:
+    """A stricter prompt can lower a story judged high before: the newest score is the current one."""
+    conn = connect_app_db()
+    story_id = _story(conn, "Nebius is weighing a convertible notes offering")
+    with conn.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO news_scores (story_id, ticker, scorer, version, about_company, event_type, importance, "
+            "follow_up, reason, claude_called) VALUES (%s, 'NBIS', 'claude', 3, true, 'debt_or_share_offering', "
+            "'medium', false, 'Only a report that Nebius is considering it.', true)",
+            (story_id,),
+        )
+    conn.commit()
+
+    stats = _deliver(conn, notifier)
+
+    assert (stats.queued, stats.skipped, notifier.news) == (0, 0, [])
 
 
 def test_old_news_is_not_pushed(connect_app_db, notifier) -> None:

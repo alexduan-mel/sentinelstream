@@ -78,7 +78,7 @@ _ITEMS = f"""
       AND (%(seen_since)s::date IS NULL
            OR e.first_seen_at >= %(seen_since)s::date::timestamp AT TIME ZONE 'America/New_York')
       AND (NOT %(high)s OR EXISTS (
-            SELECT 1 FROM news_scores sc
+            SELECT 1 FROM news_current_scores sc
             WHERE sc.story_id = e.payload_ref::bigint AND sc.ticker = e.ticker AND sc.importance = 'high'))
     GROUP BY e.payload_ref
 """
@@ -135,7 +135,7 @@ def list_news(
             LEFT JOIN LATERAL (
                 SELECT jsonb_build_array(sc.ticker, sc.importance, sc.event_type, sc.reason, sc.evidence,
                                          sc.scorer, sc.fallback_reason) AS row
-                FROM news_scores sc WHERE sc.story_id = s.id
+                FROM news_current_scores sc WHERE sc.story_id = s.id
                 ORDER BY CASE sc.importance WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, sc.scored_at DESC
                 LIMIT 1
             ) score ON TRUE

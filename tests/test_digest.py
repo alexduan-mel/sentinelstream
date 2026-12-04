@@ -21,6 +21,7 @@ NOW = datetime(2026, 12, 8, 22, 30, 30, tzinfo=UTC)
 DAY = date(2026, 12, 8)
 EARNINGS = "0001045810-26-000201"
 PRESS = "0001018724-26-000202"
+SWITCH = "\n_News alerts can be switched off in the app: Alerts › News._"
 
 
 class RecordingNotifier:
@@ -336,6 +337,7 @@ def test_news_sections_say_what_was_important_and_whether_it_was_sent(connect_ap
                 about_company=True,
                 event_type="major_contract_or_partnership" if importance == "high" else "other",
                 importance=importance,
+                follow_up=False,
                 reason="What happened.",
                 evidence=evidence,
             ),
@@ -384,11 +386,13 @@ def test_the_news_poll_has_its_own_health_line() -> None:
         return format_digest(Digest(DAY, NOW - timedelta(days=1), NOW, False, (), (), (), polls, news_polls=news_polls))
 
     healthy = digest(DigestPolls(288, 288, 288, NOW))
-    assert healthy.endswith("last good check 17:30 ET.\nSentinelStream checked for news 288 times, all worked.")
+    assert healthy.endswith(
+        "last good check 17:30 ET.\nSentinelStream checked for news 288 times, all worked." + SWITCH
+    )
     stopped = digest(DigestPolls(12, 10, 288, NOW, other_statuses={"failed": 2}))
     assert stopped.endswith(
         "SentinelStream checked for news 12 times, 10 worked (2 failed). "
-        "About 288 checks were due, so news polling may have stopped."
+        "About 288 checks were due, so news polling may have stopped." + SWITCH
     )
 
 
@@ -456,6 +460,6 @@ def test_the_delay_line_says_only_what_was_measured() -> None:
         )
 
     assert text(DigestNewsDelay(1, 62.4, 0, None)).endswith(
-        "all worked.\nNews reached Finnhub a median of 62 minutes after it was published (1 article)."
+        "all worked.\nNews reached Finnhub a median of 62 minutes after it was published (1 article)." + SWITCH
     )
-    assert text(DigestNewsDelay(0, None, 0, None)).endswith("checked for news 288 times, all worked.")
+    assert text(DigestNewsDelay(0, None, 0, None)).endswith("checked for news 288 times, all worked." + SWITCH)

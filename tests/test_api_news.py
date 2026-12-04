@@ -73,7 +73,7 @@ def test_news_never_reaches_the_filings_list(signed_in_client, connect_app_db) -
     assert signed_in_client.get("/api/filings").json()["total"] == 0
 
 
-def test_a_judged_story_carries_its_most_important_score(signed_in_client, connect_app_db) -> None:
+def test_a_judged_story_carries_its_most_important_company_score(signed_in_client, connect_app_db) -> None:
     from tests.test_news_importance import JUMPS, RecordingScorer, _live_news
 
     conn = connect_app_db()
@@ -123,3 +123,22 @@ def test_high_only_and_seen_since(signed_in_client, connect_app_db) -> None:
     tomorrow = today + timedelta(days=2)
     assert signed_in_client.get("/api/news", params={"seen_since": tomorrow}).json()["total"] == 0
     assert signed_in_client.get("/api/news", params={"importance": "medium"}).status_code == 422
+
+
+def test_the_newest_score_is_the_current_one(signed_in_client, connect_app_db) -> None:
+    """A stricter prompt can lower a story judged High before; the High filter and the score follow it."""
+    from tests.test_news_importance import JUMPS, RecordingScorer, _live_news
+
+    conn = connect_app_db()
+    _live_news(conn, RecordingScorer())  # 103 judged High for NBIS
+    with conn.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO news_scores (story_id, ticker, scorer, version, about_company, event_type, importance, "
+            "follow_up, reason, evidence) SELECT story_id, ticker, 'claude', version + 1, true, "
+            "'major_contract_or_partnership', 'medium', false, 'Only a report of a deal.', evidence FROM news_scores"
+        )
+    conn.commit()
+
+    assert signed_in_client.get("/api/news", params={"importance": "high"}).json()["total"] == 0
+    stories = {s["headline"]: s for s in signed_in_client.get("/api/news").json()["items"]}
+    assert stories[JUMPS]["score"]["importance"] == "medium"
