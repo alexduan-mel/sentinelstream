@@ -7,7 +7,9 @@ digests. Backfilled events are never in it. Sections, in order:
 1. Important: each high filing, with its Slack status (sent alerts are repeated so the day reads whole).
 2. Worth a look, not sent as alerts: each 8-K carrying item 7.01 or 8.01 that isn't high.
 3. Other new filings, counted by ticker and form, each form with what it is in plain words.
-4. Health: the SEC poll's runs in the window, and other tasks' failed runs.
+4. News (ADR 0032): stories judged High, then Medium, then a count of the other stories about each company.
+5. Health: the SEC and news polls' runs in the window, how late news reached Finnhub and then Slack,
+   and other tasks' failed runs.
 
 ``digests`` is the outbox, one row per New York date. The date is that of the latest 17:30 at or
 before the run, so "Run now" the next morning retries yesterday's digest rather than sending today's
@@ -19,6 +21,7 @@ starts where the last delivered one ended, so nothing is lost.
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
@@ -33,6 +36,7 @@ from alerts.notifier import (
     DigestItem,
     DigestNews,
     DigestNewsCount,
+    DigestNewsDelay,
     DigestPolls,
     Notifier,
     NotifierConfigError,
@@ -139,6 +143,40 @@ def _news(conn: Connection, start: datetime, end: datetime) -> list[tuple[Any, .
             {"source": NEWS_SOURCE, "start": start, "end": end},
         )
         return cursor.fetchall()
+
+
+def _news_delay(conn: Connection, start: datetime, end: datetime) -> DigestNewsDelay:
+    """Finnhub's delay and ours, as medians in minutes over the window (see ``DigestNewsDelay``)."""
+    with conn.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT count(*),
+                   percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM first_seen_at - published_at)) / 60
+            FROM news_items
+            WHERE NOT is_backfill AND time_precision <> 'date'
+              AND first_seen_at >= %(start)s AND first_seen_at < %(end)s
+            """,
+            {"start": start, "end": end},
+        )
+        articles, finnhub = cursor.fetchone()
+        cursor.execute(
+            """
+            SELECT count(*),
+                   percentile_cont(0.5) WITHIN GROUP (
+                       ORDER BY extract(epoch FROM d.delivered_at - s.first_seen_at)
+                   ) / 60
+            FROM news_deliveries d JOIN news_stories s ON s.id = d.story_id
+            WHERE d.status = 'delivered' AND d.delivered_at >= %(start)s AND d.delivered_at < %(end)s
+            """,
+            {"start": start, "end": end},
+        )
+        sent, ours = cursor.fetchone()
+    return DigestNewsDelay(
+        finnhub_articles=articles,
+        finnhub_median_minutes=None if finnhub is None else max(float(finnhub), 0.0),
+        alerts_sent=sent,
+        our_median_minutes=None if ours is None else max(float(ours), 0.0),
+    )
 
 
 def _polls(conn: Connection, start: datetime, end: datetime, task: str = POLL_TASK) -> DigestPolls:
@@ -256,6 +294,7 @@ def build_digest(conn: Connection, day: date, start: datetime, end: datetime) ->
             DigestNewsCount(t, n) for t, n in sorted(news_counts.items(), key=lambda kv: (-kv[1], kv[0]))
         ),
         news_polls=_polls(conn, start, end, NEWS_POLL_TASK),
+        news_delay=_news_delay(conn, start, end),
     )
 
 
@@ -269,6 +308,7 @@ def _record(digest: Digest) -> dict[str, Any]:
         "news_high": [item.story_id for item in digest.news_high],
         "news_worth": [item.story_id for item in digest.news_worth],
         "news_counts": [[c.ticker, c.count] for c in digest.news_counts],
+        "news_delay": None if digest.news_delay is None else asdict(digest.news_delay),
         "polls": {"runs": digest.polls.runs, "succeeded": digest.polls.succeeded, "expected": digest.polls.expected},
     }
 
