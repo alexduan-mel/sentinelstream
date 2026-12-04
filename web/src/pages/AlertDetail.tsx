@@ -173,8 +173,8 @@ export function clearDetailCache(): void {
 }
 
 /**
- * One filing, in reading order (DESIGN.md, Alert detail): what it is and says, then what followed
- * similar filings, then the record of how it was found and pushed, collapsed. Shown in the Alerts
+ * One filing, in reading order (DESIGN.md, Filing detail): what it is and says, then what followed
+ * similar filings, then the record of how it was found and pushed, collapsed. Shown in the Events
  * page's reading pane; ``toolbar`` holds the pane's Newer, Older and close.
  */
 export function AlertDetail({

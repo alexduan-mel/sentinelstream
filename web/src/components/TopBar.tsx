@@ -8,18 +8,18 @@ import { useNarrow } from "../lib/useNarrow";
 
 /** Only pages that exist get a tab (DESIGN.md: hide what is unfinished). */
 export const NAV_ITEMS = [
-  { key: "/", label: "Alerts" },
+  { key: "/", label: "Events" },
   { key: "/watchlist", label: "Watchlist" },
   { key: "/journal", label: "Journal" },
   { key: "/tasks", label: "Tasks" },
   { key: "/glossary", label: "Glossary" }
 ];
 
-/** The nav tab for a path: Alerts for "/" and alert detail pages, other tabs also for their sub-paths. */
+/** The nav tab for a path: Events for "/" and filing detail pages, other tabs also for their sub-paths. */
 export function activeNavKey(pathname: string): string {
   const match = NAV_ITEMS.find((item) =>
     item.key === "/"
-      ? pathname === "/" || pathname.startsWith("/alerts/")
+      ? pathname === "/" || pathname.startsWith("/filings/")
       : pathname === item.key || pathname.startsWith(`${item.key}/`)
   );
   return match?.key ?? "";
@@ -27,7 +27,7 @@ export function activeNavKey(pathname: string): string {
 
 /**
  * Where a click on a nav tab goes, or null to stay. A tab also works when it is already selected but
- * a sub-page is open: Alerts closes the reading pane as × and Esc do (a step back when it was opened
+ * a sub-page is open: Events closes the reading pane as × and Esc do (a step back when it was opened
  * from the list, else the list with the same filters, replacing the address so Back doesn't reopen
  * it), Watchlist leaves a ticker page, Journal leaves Log a decision.
  */
@@ -38,8 +38,11 @@ export function navTarget(
   fromList = false
 ): { to: string; replace: boolean } | -1 | null {
   if (pathname === key) return null;
-  if (key === "/" && pathname.startsWith("/alerts/")) {
-    return fromList ? -1 : { to: `/${search}`, replace: true };
+  if (key === "/" && pathname.startsWith("/filings/")) {
+    if (fromList) return -1;
+    const params = new URLSearchParams(search);
+    params.set("view", "filings");
+    return { to: `/?${params.toString()}`, replace: true };
   }
   return { to: key, replace: false };
 }

@@ -21,7 +21,7 @@ NOW = datetime(2026, 12, 8, 22, 30, 30, tzinfo=UTC)
 DAY = date(2026, 12, 8)
 EARNINGS = "0001045810-26-000201"
 PRESS = "0001018724-26-000202"
-SWITCH = "\n_News alerts can be switched off in the app: Alerts › News._"
+SWITCH = "\n_News alerts can be switched off in the app: Events › News._"
 
 
 class RecordingNotifier:
@@ -299,7 +299,7 @@ def test_lists_are_capped_and_text_is_escaped() -> None:
     )
     text = format_digest(digest)
     assert text.count("• *AMZN*") == DIGEST_LINES
-    assert "_and 3 more on the Alerts page_" in text
+    assert "_and 3 more on the Events page_" in text
     assert "&lt;b&gt;" in text and "<b>" not in text
     assert "Only" not in text  # a full day of polls is not called out
 

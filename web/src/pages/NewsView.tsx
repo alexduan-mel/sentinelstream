@@ -27,9 +27,11 @@ import {
 } from "../api/news";
 import { listTasks, type TaskDefinition } from "../api/tasks";
 import {
-  CompanyChips,
+  CompanySelect,
   DayHeading,
+  FilterLabel,
   isDay,
+  rangeLabel,
   withDayHeadings,
   type DayRow
 } from "../components/ListParts";
@@ -207,11 +209,12 @@ function PhoneRow({ story }: { story: NewsStory }) {
 }
 
 /**
- * Watchlist news from Finnhub, newest first, one line per story (ADR 0032). By default only stories
- * judged High for a company they are about (its name leads the headline), as the filings view shows
- * High filings; "All" shows every story, and "All mentions" adds those that only name a company.
+ * The Events page's News tab, its default: watchlist news from Finnhub, newest first, one line per
+ * story (ADR 0032). By default only stories judged High for a company they are about (its name leads
+ * the headline), as the Filings tab shows High filings; "All" shows every story, and "All mentions"
+ * adds those that only name a company.
  */
-export function NewsView({ viewSwitch }: { viewSwitch: ReactNode }) {
+export function NewsView({ tabs }: { tabs: ReactNode }) {
   const [params, setParams] = useSearchParams();
   const narrow = useNarrow();
   const { zone: timeZone } = useTimeZone();
@@ -290,7 +293,7 @@ export function NewsView({ viewSwitch }: { viewSwitch: ReactNode }) {
     void load();
   }, [load]);
 
-  // The company chips list the watchlist; if they fail to load, the list still works unfiltered.
+  // Companies with filings join the watchlist in the select; if they fail to load, the list still works unfiltered.
   useEffect(() => {
     getFilingFacets()
       .then((facets) => setCompanies(facets.tickers))
@@ -336,7 +339,7 @@ export function NewsView({ viewSwitch }: { viewSwitch: ReactNode }) {
   return (
     <Space orientation="vertical" size={16} className="w-full">
       <div className="flex flex-wrap items-center justify-between gap-8">
-        <PageTitle title="Alerts" count={news.data?.total} />
+        <PageTitle title="Events" />
         <Space size={12} wrap>
           {poll && <Muted>{poll}</Muted>}
           {updated && <Muted>{updated.replace("<1m ago", "just now")}</Muted>}
@@ -351,34 +354,41 @@ export function NewsView({ viewSwitch }: { viewSwitch: ReactNode }) {
         </Space>
       </div>
 
-      <CompanyChips
-        options={companies}
-        selected={tickers}
-        onChange={(value) => setFilter("ticker", value)}
-      />
-      <div className="flex flex-wrap items-center justify-between gap-8">
-        <Space size={8} wrap>
-          {viewSwitch}
-          <Segmented<"high" | "all">
-            aria-label="Importance"
-            value={importance}
-            onChange={(value) => setFilter("importance", value === "high" ? null : value)}
-            options={[
-              { value: "high", label: "High" },
-              { value: "all", label: "All" }
-            ]}
+      {tabs}
+      <div className="flex flex-wrap items-center gap-8">
+        <Space size={8} wrap className={narrow ? "w-full [&>.ant-space-item]:w-full" : undefined}>
+          <CompanySelect
+            options={companies}
+            selected={tickers}
+            onChange={(value) => setFilter("ticker", value)}
           />
-          <Segmented<NewsScope>
-            aria-label="Which stories"
-            value={scope}
-            onChange={(value) => setFilter("scope", value === "about" ? null : value)}
-            options={[
-              { value: "about", label: "About the company" },
-              { value: "all", label: "All mentions" }
-            ]}
-          />
+          <Space size={8}>
+            <FilterLabel>Importance</FilterLabel>
+            <Segmented<"high" | "all">
+              aria-label="Importance"
+              value={importance}
+              onChange={(value) => setFilter("importance", value === "high" ? null : value)}
+              options={[
+                { value: "high", label: "High" },
+                { value: "all", label: "All" }
+              ]}
+            />
+          </Space>
+          <Space size={8}>
+            <FilterLabel>Scope</FilterLabel>
+            <Segmented<NewsScope>
+              aria-label="Scope"
+              value={scope}
+              onChange={(value) => setFilter("scope", value === "about" ? null : value)}
+              options={[
+                { value: "about", label: "About the company" },
+                { value: "all", label: "All mentions" }
+              ]}
+            />
+          </Space>
         </Space>
-        <NewsAlertsSwitch />
+        {/* On a phone the switch sits under the filters; on a wider screen it ends the tab strip. */}
+        {narrow && <NewsAlertsSwitch />}
       </div>
 
       {news.error ? (
@@ -423,7 +433,7 @@ export function NewsView({ viewSwitch }: { viewSwitch: ReactNode }) {
               locale={{ emptyText: <Muted>{empty}</Muted> }}
             />
           )}
-          {total > NEWS_PAGE_SIZE && (
+          {total > 0 && (
             <Pagination
               className="!mt-16 flex justify-end"
               size="small"
@@ -431,6 +441,7 @@ export function NewsView({ viewSwitch }: { viewSwitch: ReactNode }) {
               pageSize={NEWS_PAGE_SIZE}
               total={total}
               showSizeChanger={false}
+              showTotal={rangeLabel}
               onChange={(next) => setFilter("page", next > 1 ? String(next) : null)}
             />
           )}

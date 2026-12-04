@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import type { Filing, SlackDelivery } from "../api/filings";
 import { EMPTY, Timestamp } from "./Timestamp";
 
-/** Cells shared by the Alerts list and the alert detail page. */
+/** Cells shared by the Filings list and the filing detail pane. */
 
 function Muted({ children }: { children: string }) {
   return <Typography.Text type="secondary">{children}</Typography.Text>;

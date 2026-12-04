@@ -57,7 +57,7 @@ export function ActionTag({ action }: { action: JournalEntry["action"] }) {
   );
 }
 
-/** "8-K · Nov 19, 2026", linking to Alert detail. */
+/** "8-K · Nov 19, 2026", linking to Filing detail. */
 function SourceLink({ source }: { source: JournalSource }) {
   const { zone } = useTimeZone();
   const day = new Intl.DateTimeFormat("en-US", {
@@ -67,7 +67,7 @@ function SourceLink({ source }: { source: JournalSource }) {
     year: "numeric"
   }).format(new Date(source.accepted_at));
   return (
-    <Link to={`/alerts/${source.accession_no}`}>{`${formLabel(source.form_type)} · ${day}`}</Link>
+    <Link to={`/filings/${source.accession_no}`}>{`${formLabel(source.form_type)} · ${day}`}</Link>
   );
 }
 

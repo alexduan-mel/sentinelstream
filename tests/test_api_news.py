@@ -1,4 +1,4 @@
-"""The News view's list (ADR 0032, step 1b): stories from the events index, filtered by company."""
+"""The Events page's News list (ADR 0032, step 1b): stories from the events index, filtered by company."""
 
 from __future__ import annotations
 
