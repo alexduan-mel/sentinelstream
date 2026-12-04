@@ -18,6 +18,7 @@ from datetime import datetime
 
 import httpx
 
+from alerts.news_importance import quote_in
 from alerts.notifier import (
     Alert,
     Digest,
@@ -97,20 +98,23 @@ def _outlets(outlets: tuple[str, ...]) -> str:
     return f"{outlets[0]} + {len(outlets) - 1} more"
 
 
+QUOTE_WORDS = 15  # a longer quote from the summary is cut, with "…"
+
+
 def format_news(news: NewsAlert) -> str:
-    """A news alert: "News" first, so it can't be taken for a filing; what happened and the words it
-    rests on; when it was published and seen; and where to switch news alerts off. No advice."""
+    """A news alert in two lines: "News" first, so it can't be taken for a filing, and the headline; then
+    the kind of event, what the headline leaves out, the quote it rests on when that isn't the headline
+    itself, and when and where it was published. No advice (ground rule 7)."""
     headline = _escape(news.headline)
     title = f"<{news.url}|{headline}>" if news.url else headline
-    lines = [f"*News · {_escape(news.ticker)}* · {title}", f"{_escape(news.event)}: {_escape(news.reason)}"]
-    quote = f"“{_escape(news.evidence)}” · " if news.evidence else ""
-    lines.append(f"_{quote}judged by {news.judged_by}_")
-    when = f"Published {_clock(news.published_at)} · seen {_clock(news.first_seen_at)}"
-    if news.outlets:
-        when += f" · {_escape(_outlets(news.outlets))}"
-    lines.append(when)
-    lines.append("_News alerts can be switched off in the app: Alerts › News._")
-    return "\n".join(lines)
+    details = [_escape(news.event), _escape(news.reason.strip().rstrip("."))]
+    if news.evidence and not quote_in(news.evidence, news.headline):
+        words = news.evidence.split()
+        quote = " ".join(words[:QUOTE_WORDS]) + ("…" if len(words) > QUOTE_WORDS else "")
+        details.append(f"“{_escape(quote)}”")
+    when = _clock(news.published_at)
+    details.append(f"{when}, {_escape(_outlets(news.outlets))}" if news.outlets else when)
+    return f"*News · {_escape(news.ticker)}* · {title}\n" + " · ".join(details)
 
 
 def news_payload(news: NewsAlert) -> dict[str, object]:
@@ -252,6 +256,8 @@ def format_digest(digest: Digest) -> str:
     if polls.failed_tasks:
         failed = ", ".join(f"{_escape(task)} ({count})" for task, count in sorted(polls.failed_tasks.items()))
         lines.append(f"*Other jobs that failed:* {failed}")
+    if digest.news_polls is not None:
+        lines.append("_News alerts can be switched off in the app: Alerts › News._")
     return "\n".join(lines)
 
 

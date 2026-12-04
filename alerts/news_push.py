@@ -3,11 +3,13 @@
 Runs at the end of ``ingest_news``, after scoring, so a story can reach Slack in the poll that found
 it. Like ``alerts.deliver`` for filings:
 
-1. **Queue.** Every live story with a current score of ``high`` for a company it is about, and no
-   ``news_deliveries`` row for the channel yet, gets one: ``pending``, or ``skipped`` with the reason
-   when the switch is off, when it was published more than ``MAX_AGE`` before it was judged (old
-   news, say after an outage), or when the company already has ``DAILY_CAP`` news alerts queued or
-   sent that New York day. Skipped stays skipped: turning the switch back on sends no backlog.
+1. **Queue.** Every live story whose current score (its newest) is ``high`` for a company it is
+   about, and no ``news_deliveries`` row for the channel yet, gets one: ``pending``, or ``skipped``
+   with the reason when the switch is off, when keyword rules judged it rather than Claude, when
+   Claude called it a follow-up of important news already seen, when it was published more than
+   ``MAX_AGE`` before it was judged (old news, say after an outage), or when the company already has
+   ``DAILY_CAP`` news alerts queued or sent that New York day. Skipped stays skipped: turning the
+   switch back on sends no backlog.
 2. **Expire** pending rows published more than ``MAX_AGE`` ago.
 3. **Send** what is pending, oldest first. The switch is read again just before each send, so turning
    it off stops the next message. The notifier is made only when something is pending; the first
@@ -75,11 +77,11 @@ def _ny_midnight(now: datetime) -> datetime:
 def _queue(conn: Connection, channel: str, now: datetime, run_id: int | None, stats: NewsDeliveryStats) -> None:
     enabled = news_alerts_enabled(conn)
     with conn.cursor() as cursor:
-        # One candidate per story: its high score for a company it is about (the earliest, if two).
+        # One candidate per story: its current high score for a company it is about (the earliest, if two).
         cursor.execute(
             """
-            SELECT DISTINCT ON (s.id) s.id, sc.ticker, s.first_published_at
-            FROM news_scores sc
+            SELECT DISTINCT ON (s.id) s.id, sc.ticker, s.first_published_at, sc.scorer, sc.follow_up
+            FROM news_current_scores sc
             JOIN news_stories s ON s.id = sc.story_id
             WHERE sc.importance = 'high' AND sc.about_company AND NOT s.is_backfill
               AND NOT EXISTS (SELECT 1 FROM news_deliveries d WHERE d.story_id = s.id AND d.channel = %s)
@@ -97,11 +99,15 @@ def _queue(conn: Connection, channel: str, now: datetime, run_id: int | None, st
             (channel, _ny_midnight(now)),
         )
         used = dict(cursor.fetchall())
-        for story_id, ticker, published_at in candidates:
+        for story_id, ticker, published_at, scorer, follow_up in candidates:
             # (what the run's meta counts, what the row says)
             skip: tuple[str, str] | None = None
             if not enabled:
                 skip = ("switch_off", "news alerts were off")
+            elif scorer != "claude":
+                skip = ("rules", "judged by keyword rules, which never send alerts")
+            elif follow_up:
+                skip = ("follow_up", "more on news already seen in the last 3 days")
             elif published_at < now - MAX_AGE:
                 skip = ("too_old", f"published more than {MAX_AGE_HOURS} hours before it was judged")
             elif used.get(ticker, 0) >= DAILY_CAP:
@@ -159,9 +165,8 @@ def _pending(conn: Connection, channel: str) -> list[NewsAlert]:
                 FROM news_items WHERE story_id = s.id
             ) outlets
             CROSS JOIN LATERAL (
-                SELECT event_type, reason, evidence, scorer FROM news_scores
-                WHERE story_id = s.id AND ticker = d.ticker AND importance = 'high'
-                ORDER BY scored_at LIMIT 1
+                SELECT event_type, reason, evidence, scorer FROM news_current_scores
+                WHERE story_id = s.id AND ticker = d.ticker
             ) sc
             WHERE d.channel = %s AND d.status = 'pending'
             ORDER BY s.first_published_at, s.id

@@ -101,6 +101,7 @@ const EVENT_LABELS: Record<string, string> = {
   product_launch: "Product launch",
   legal_or_regulatory: "Legal or regulatory",
   layoffs_or_restructuring: "Layoffs or restructuring",
+  industry_initiative: "Industry or government initiative",
   analyst_rating: "Analyst rating",
   market_commentary: "Market commentary",
   other: "Other"

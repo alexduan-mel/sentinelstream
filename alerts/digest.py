@@ -133,7 +133,7 @@ def _news(conn: Connection, start: datetime, end: datetime) -> list[tuple[Any, .
                 SELECT headline, url FROM news_items WHERE story_id = s.id ORDER BY published_at, id LIMIT 1
             ) first_item
             LEFT JOIN LATERAL (
-                SELECT importance, event_type FROM news_scores WHERE story_id = s.id
+                SELECT importance, event_type FROM news_current_scores WHERE story_id = s.id
                 ORDER BY CASE importance WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, scored_at DESC
                 LIMIT 1
             ) score ON TRUE

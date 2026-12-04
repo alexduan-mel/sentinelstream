@@ -268,14 +268,14 @@ How surely a news story is about a watchlist company, from where its name appear
 **See also:** News story
 
 ### Importance (news)
-How much a news story matters for the company it is about: **High**, **Medium** or **Low**. Claude Haiku judges each new story that leads with a watchlist company, gives the kind of event and a one-line reason, and quotes the words it rests on; an answer whose quote isn't in the story is thrown away. When Claude can't judge a story, keyword rules do. Analyst ratings, price moves and opinion pieces are never High. History is not judged.
+How much a news story matters for the company it is about: **High**, **Medium** or **Low**. Claude Haiku judges each new story that leads with a watchlist company, gives the kind of event and a one-line reason, and quotes the words it rests on; an answer whose quote isn't in the story is thrown away. When Claude can't judge a story, keyword rules do. Analyst ratings, price moves and opinion pieces are never High, and reports that a company is only considering something are Medium at most. A company joining a widely covered industry or government initiative can be High. History is not judged.
 
 **Example:** "Amazon.com, Inc. Announces Proposed Offering of $13 Billion Convertible Senior Notes" is High (a debt offering); "3 AI Stocks Trading At Least 41% Below Fair Value" is Low.
 
 **See also:** News story; Materiality
 
 ### Slack news alerts
-Important news sent to Slack: a story Claude Haiku (or the keyword rules) judged High for a watchlist company it is about, at most 3 per company each New York day, and only while the switch on the News view is on. Each message starts with "News" so it can't be taken for a filing, and says why it matters with the words it rests on. Turning the switch off stops the next message; turning it back on sends nothing that was skipped meanwhile. Filing alerts are not affected.
+Important news sent to Slack: a story Claude Haiku judged High for a watchlist company it is about, at most 3 per company each New York day, and only while the switch on the News view is on. A story that is more coverage of important news already seen for that company in the last 3 days (a follow-up) is not sent, and neither is one the keyword rules judged; both still show in the app and the digest. Each message is two lines: "News", the company and the headline, so it can't be taken for a filing; then the kind of event, what the headline leaves out, the quoted words when they aren't the headline itself, and when and where it was published. Turning the switch off stops the next message; turning it back on sends nothing that was skipped meanwhile. Filing alerts are not affected.
 
 **See also:** Importance (news); News story; Alert
 
