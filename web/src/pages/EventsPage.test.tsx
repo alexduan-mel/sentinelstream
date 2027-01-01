@@ -40,6 +40,12 @@ function renderPage(entry = "/?view=filings") {
 }
 
 beforeAll(installDomStubs);
+
+/** Dates within the fixtures' year read without a year ("Fri, Nov 20"), so tests that check them run in Nov 2026. */
+function inFixtureYear() {
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-25T15:00:00Z"));
+}
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -272,6 +278,7 @@ describe("EventsPage", () => {
   });
 
   it("shows materiality with the rule's reason and when Slack got it", async () => {
+    inFixtureYear();
     mockApi({ items: [form4, quarterly, earnings], total: 3 });
     renderPage();
 
@@ -629,6 +636,7 @@ describe("EventsPage", () => {
   });
 
   it("starts each day with a heading and shows clock times under it", async () => {
+    inFixtureYear();
     // AMZN's Form 4 at 04:30 UTC on 21 Nov is 23:30 ET on the 20th, the same day as NVDA's 8-K.
     const older: Filing = { ...quarterly, accepted_at: "2026-11-18T15:00:00Z" };
     mockApi({ items: [form4, earnings, older], total: 3 });
@@ -657,6 +665,7 @@ describe("EventsPage", () => {
   });
 
   it("shows a stack of rows instead of the table on a phone, and opens one when tapped", async () => {
+    inFixtureYear();
     const width = window.innerWidth;
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
     try {
