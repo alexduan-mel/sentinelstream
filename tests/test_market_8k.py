@@ -204,6 +204,31 @@ def test_an_unknown_company_is_marked_and_other_errors_stop_the_run(connect_app_
         ingest_market_8k(_run(conn), conn, now=NOW)
 
 
+def test_a_new_quarters_index_missing_in_its_first_days_is_not_an_error(connect_app_db) -> None:
+    """SEC publishes a quarter's index after its first filing day and answers 403 until then."""
+    conn = connect_app_db()
+    fake = FakeSec()
+    with fake.client() as client:
+        for _ in QUARTERS:
+            ingest_market_8k(_run(conn), conn, sec=client, now=NOW)
+
+    new_year = datetime(2027, 1, 1, 9, 0, tzinfo=UTC)  # a Friday holiday: no 2027q1 index yet
+    fake.indexes["2026q4"] = _index([_line("8-K", "ACME CORP", ACME, "2026-12-30")])
+    fake.submissions[ACME] = _acme_record(
+        _filing("0000111111-26-000009", "8-K", "2026-12-30T21:05:00.000Z", filed="2026-12-30", items="8.01")
+    )
+    fake.failing["/Archives/edgar/full-index/2027/QTR1/form.idx"] = httpx.Response(403)
+    with fake.client() as client:
+        result = ingest_market_8k(_run(conn), conn, sec=client, now=new_year)
+    assert result.status == "succeeded" and result.error_message is None
+    assert result.meta["index_not_published"] == ["2027q1"]
+    assert (result.meta["index_quarter"], result.meta["issuers"]) == ("2026q4", 1)
+
+    with fake.client() as client:  # past the grace days a missing index is an error again
+        late = ingest_market_8k(_run(conn), conn, sec=client, now=datetime(2027, 1, 20, 9, 0, tzinfo=UTC))
+    assert late.status == "failed" and "index 2027q1" in late.error_message
+
+
 # --- as-of access and events -----------------------------------------------------------------------
 
 
