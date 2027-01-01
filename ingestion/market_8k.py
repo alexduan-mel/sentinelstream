@@ -7,7 +7,10 @@ one is due 10 minutes later (the SEC poll runs on its own worker, ADR 0019):
    not read yet, otherwise one not yet complete whose last read is over ``INDEX_REFRESH_HOURS`` old.
    Every 8-K and 8-K/A line adds its filer to ``market_issuers``, or moves the filer's
    ``latest_8k_date`` forward. A quarter is complete once read more than ``INDEX_SETTLE_DAYS`` after
-   it ended.
+   it ended. A new quarter's index appears only after its first filing day (1 Jan 2027 was a
+   Friday holiday, so 2027 Q1 first appeared on Monday 4 Jan). In the first
+   ``INDEX_PUBLISH_GRACE_DAYS`` of a quarter, a 403 or 404 for its index means not published yet:
+   the run notes it and reads the next quarter due instead, with no error.
 2. **Submissions.** For up to ``max_issuers`` companies (default 600) whose latest 8-K is dated after
    ``covered_through`` and before today, it reads the submissions record, plus older pages when the
    recent block does not reach back two years. It stores every 8-K and 8-K/A dated in the window
@@ -35,6 +38,7 @@ from ingestion.market_bars import history_start
 from ingestion.market_calendar import NEW_YORK
 from ingestion.sec_client import SecClient, SecError, SecNotFoundError
 from ingestion.sec_filings import FilingRecord, normalise_filing_columns, normalise_recent_filings
+from ingestion.splits import quarter_start
 from orchestration.task_runs import RunResult, TaskRun
 
 LOGGER = logging.getLogger(__name__)
@@ -44,6 +48,7 @@ FORMS = ("8-K", "8-K/A")
 DEFAULT_MAX_ISSUERS = 600
 INDEX_REFRESH_HOURS = 20
 INDEX_SETTLE_DAYS = 3
+INDEX_PUBLISH_GRACE_DAYS = 10
 
 
 def parse_form_index(text: str, since: date) -> dict[str, tuple[str, date]]:
@@ -84,19 +89,25 @@ def _max_issuers(payload: dict[str, Any]) -> int:
     return value
 
 
-def _index_to_read(conn: Connection, quarters: list[str], now: datetime) -> str | None:
+def _indexes_to_read(conn: Connection, quarters: list[str], now: datetime) -> list[str]:
+    """Quarters whose index is due, in the order to try: unread ones oldest first, then stale ones."""
     with conn.cursor() as cursor:
         cursor.execute("SELECT quarter, complete, fetched_at FROM edgar_index_quarters")
         state = {quarter: (complete, fetched_at) for quarter, complete, fetched_at in cursor.fetchall()}
     conn.commit()
-    for quarter in quarters:
-        if quarter not in state:
-            return quarter
-    for quarter in quarters:
-        complete, fetched_at = state[quarter]
-        if not complete and now - fetched_at > timedelta(hours=INDEX_REFRESH_HOURS):
-            return quarter
-    return None
+    unread = [quarter for quarter in quarters if quarter not in state]
+    stale = [
+        quarter
+        for quarter in quarters
+        if quarter in state and not state[quarter][0] and now - state[quarter][1] > timedelta(hours=INDEX_REFRESH_HOURS)
+    ]
+    return unread + stale
+
+
+def _not_published_yet(quarter: str, today: date, exc: SecError) -> bool:
+    """SEC has no index for a quarter that began days ago and has had no filing day yet."""
+    started = quarter_start(quarter_end(quarter))
+    return exc.status_code in (403, 404) and started <= today < started + timedelta(days=INDEX_PUBLISH_GRACE_DAYS)
 
 
 def store_index(
@@ -244,28 +255,39 @@ def ingest_market_8k(
     today = now.astimezone(NEW_YORK).date()
     since = history_start(today)
     max_issuers = _max_issuers(run.payload)
-    meta: dict[str, Any] = {"index_quarter": None, "index_companies": 0, "issuers": 0, "filings": 0, "errors": []}
+    meta: dict[str, Any] = {
+        "index_quarter": None,
+        "index_companies": 0,
+        "index_not_published": [],
+        "issuers": 0,
+        "filings": 0,
+        "errors": [],
+    }
 
     quarters = quarter_names(since, today)
-    to_read = _index_to_read(conn, quarters, now)
+    to_read = _indexes_to_read(conn, quarters, now)
     due = _due_issuers(conn, today, max_issuers)
-    if to_read is None and not due:
+    if not to_read and not due:
         return RunResult(status="succeeded", meta={**meta, "remaining_issuers": 0, "message": "already_current"})
 
     client = sec or SecClient.from_env()
     covered = today - timedelta(days=1)
     try:
-        if to_read is not None:
+        for quarter in to_read:
             try:
-                text = client.full_index(int(to_read[:4]), int(to_read[5]))
+                text = client.full_index(int(quarter[:4]), int(quarter[5]))
             except SecError as exc:
-                meta["errors"].append(f"index {to_read}: {exc}")
-            else:
-                latest = parse_form_index(text, since)
-                complete = today > quarter_end(to_read) + timedelta(days=INDEX_SETTLE_DAYS)
-                store_index(conn, to_read, latest, complete=complete, task_run_id=run.id, fetched_at=now)
-                meta["index_quarter"], meta["index_companies"] = to_read, len(latest)
-                due = _due_issuers(conn, today, max_issuers)
+                if _not_published_yet(quarter, today, exc):
+                    meta["index_not_published"].append(quarter)
+                    continue
+                meta["errors"].append(f"index {quarter}: {exc}")
+                break
+            latest = parse_form_index(text, since)
+            complete = today > quarter_end(quarter) + timedelta(days=INDEX_SETTLE_DAYS)
+            store_index(conn, quarter, latest, complete=complete, task_run_id=run.id, fetched_at=now)
+            meta["index_quarter"], meta["index_companies"] = quarter, len(latest)
+            due = _due_issuers(conn, today, max_issuers)
+            break
         for cik in due if not meta["errors"] else []:
             try:
                 submissions = client.submissions(cik)

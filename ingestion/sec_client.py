@@ -51,7 +51,9 @@ class SecConfigurationError(RuntimeError):
 
 
 class SecError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class SecNotFoundError(SecError):
@@ -125,10 +127,12 @@ class SecClient:
             describe=f"sec {httpx.URL(url).path}",
         )
         if response.status_code == 404:
-            raise SecNotFoundError(f"SEC returned 404 for {url}")
+            raise SecNotFoundError(f"SEC returned 404 for {url}", status_code=404)
         if not 200 <= response.status_code < 300:
             hint = " (check SEC_USER_AGENT and SEC fair-access limits)" if response.status_code in (403, 429) else ""
-            raise SecError(f"SEC request failed: HTTP {response.status_code} for {url}{hint}")
+            raise SecError(
+                f"SEC request failed: HTTP {response.status_code} for {url}{hint}", status_code=response.status_code
+            )
         if len(response.content) > max_bytes:
             raise SecError(f"SEC response for {url} exceeds {max_bytes} bytes")
         return response
@@ -152,6 +156,8 @@ class SecClient:
         """EDGAR's full index of one quarter's filings by form type (``form.idx``, about 50 MB).
 
         Fixed-width text, one filing per line: form type, company name, CIK, date filed, file name.
+        A quarter's file appears only after its first filing day; until then SEC answers 403, as it does
+        for any missing file under ``/Archives``.
         """
         if not 1993 <= year <= 2100 or quarter not in (1, 2, 3, 4):
             raise ValueError(f"not an EDGAR quarter: {year} Q{quarter}")
