@@ -22,7 +22,7 @@ from typing import Any
 from psycopg2.extensions import connection as Connection
 from psycopg2.extras import Json, execute_values
 
-from ingestion.market_calendar import NEW_YORK, latest_published_session
+from ingestion.market_calendar import latest_published_session
 from ingestion.massive_client import MassiveClient, MassiveError
 from orchestration.task_runs import RunResult, TaskRun
 
@@ -89,8 +89,9 @@ def bar_rows(
     invalid = 0
     for aggregate in payload.get("results") or []:
         try:
-            # A daily aggregate is stamped at the session's New York midnight, in epoch milliseconds.
-            trading_date = datetime.fromtimestamp(int(aggregate["t"]) / 1000, tz=UTC).astimezone(NEW_YORK).date()
+            # Epoch milliseconds on the session's date: its New York midnight (04:00 or 05:00 UTC)
+            # until 7 Dec 2026, 02:00 UTC since. The UTC date is the session for both.
+            trading_date = datetime.fromtimestamp(int(aggregate["t"]) / 1000, tz=UTC).date()
             o, h, low, c = (None if aggregate.get(k) is None else float(aggregate[k]) for k in ("o", "h", "l", "c"))
             volume = None if aggregate.get("v") is None else int(float(aggregate["v"]))
         except (KeyError, TypeError, ValueError, OverflowError):

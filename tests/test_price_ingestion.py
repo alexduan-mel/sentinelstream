@@ -27,6 +27,12 @@ TARGET = date(2026, 11, 25)
 
 
 def _ms(day: date) -> int:
+    """Massive's stamp since 8 Dec 2026: 02:00 UTC on the session's date (21:00 the evening before in New York)."""
+    return int(datetime.combine(day, time(2), tzinfo=UTC).timestamp() * 1000)
+
+
+def _old_ms(day: date) -> int:
+    """Massive's stamp until 7 Dec 2026: the session's New York midnight."""
     return int(datetime.combine(day, time(0), tzinfo=NEW_YORK).timestamp() * 1000)
 
 
@@ -96,9 +102,10 @@ def test_client_rejects_error_payloads() -> None:
         client.daily_bars("NVDA", date(2026, 11, 23), date(2026, 11, 24))
 
 
-def test_bar_rows_use_the_new_york_session_date_and_drop_bad_bars() -> None:
+def test_bar_rows_use_the_session_date_and_drop_bad_bars() -> None:
     payload = {
         "results": [
+            _bar(date(2026, 11, 20)) | {"t": _old_ms(date(2026, 11, 23))},  # the old stamp, same session
             _bar(date(2026, 11, 24)),
             _bar(date(2026, 11, 25)),  # outside the window
             {"t": _ms(date(2026, 11, 23)), "o": 1, "h": 1, "l": 2, "c": 1},  # high below low
@@ -107,7 +114,10 @@ def test_bar_rows_use_the_new_york_session_date_and_drop_bad_bars() -> None:
     }
     rows, invalid = bar_rows(7, payload, date_from=date(2026, 11, 23), date_to=date(2026, 11, 24), task_run_id=1)
     assert invalid == 2
-    assert [(row[0], row[1], row[5], row[6], row[8]) for row in rows] == [(7, date(2026, 11, 24), 100.0, 1234567, "ok")]
+    assert [(row[0], row[1], row[5], row[6], row[8]) for row in rows] == [
+        (7, date(2026, 11, 23), 100.0, 1234567, "ok"),
+        (7, date(2026, 11, 24), 100.0, 1234567, "ok"),
+    ]
 
 
 # --- handler against Postgres ----------------------------------------------------------------------

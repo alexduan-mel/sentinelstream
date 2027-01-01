@@ -59,6 +59,7 @@ def test_list_tasks_shows_seeded_definitions(signed_in_client) -> None:
             "ingest_market_8k",
             "ingest_market_bars",
             "ingest_news",
+            "ingest_prices",
             "ingest_splits",
             "onboard_tickers",
             "refresh_xbrl_facts",
@@ -76,6 +77,7 @@ def test_list_tasks_shows_seeded_definitions(signed_in_client) -> None:
         "ingest_market_8k": ("Every 10 min", "automatic"),
         "ingest_market_bars": ("Every 10 min", "automatic"),
         "ingest_news": ("Every 5 min", "automatic"),
+        "ingest_prices": ("Daily 05:00 ET", "automatic"),  # re-fetches bars after migration 042
         "ingest_splits": ("Daily 17:00 ET", "automatic"),
         "onboard_tickers": ("Daily 19:00 ET", "automatic"),
         "refresh_xbrl_facts": ("Every 1 h", "automatic"),
@@ -94,15 +96,6 @@ def test_list_tasks_shows_seeded_definitions(signed_in_client) -> None:
             "next_run_at": None,
             "last_run": None,
         },  # First scheduled at the next 08:00 ET.
-        {
-            "task_id": "ingest_prices",
-            "label": "Ingest daily price bars",
-            "schedule_label": "Daily 05:00 ET",
-            "trigger_mode": "automatic",
-            "enabled": True,
-            "next_run_at": None,
-            "last_run": None,
-        },
         {
             "task_id": "ingest_sec_filings",
             "label": "Ingest SEC filings",
